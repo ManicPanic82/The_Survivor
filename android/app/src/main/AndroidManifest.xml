@@ -10,6 +10,30 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
+    <!-- Camera capture only (Stage 5, Phase 10), requested just-in-time from
+         "Attach photo" with a rationale first. Photos stay in app-private
+         filesDir/photos and are never uploaded. Devices without a camera
+         remain fully usable (required=false). -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+
+    <!-- Voice input only (Stage 5, Phase 10), requested just-in-time before
+         the first microphone tap. Denial leaves the text path unaffected. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
+
+    <!-- Opt-in daily readiness reminders only (Stage 5, Phase 11), requested
+         just-in-time before enabling the reminder toggle (API 33+ runtime). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Deliberately NOT declared this stage: BLUETOOTH / BLUETOOTH_SCAN /
+         BLUETOOTH_CONNECT (spike S4 transport deferred — the Bluetooth probe
+         only reads adapter presence/state and sends nothing). -->
+
     <application
         android:name=".SurvivorApplication"
         android:allowBackup="true"

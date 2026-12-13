@@ -1,4 +1,4 @@
-# Technical spikes (plan §8) — status after Stage 4 (2026-12-13)
+# Technical spikes (plan §8) — status after Stage 5 (2026-12-13)
 
 Spikes are evaluate-only and off the critical path: no provider is selected until its kill gates
 pass on representative hardware (ROADMAP §§5/10/11, plan §8). Common kill gates: needs network for
@@ -64,12 +64,79 @@ Gates still open before any provider can be adopted (plan §8 S2, ROADMAP Phase 
 Kill/degrade outcome (current state): no provider passes yet, so the app stays bearing-only. See
 ROADMAP Phase 6.
 
-## S3 — Speech STT/TTS: DEFERRED
+## S3 — Speech STT/TTS: DEFERRED (local-engine choice); honest-availability adapters shipped
 
-One-line pointer: offline speech engines evaluated per plan §8 S3; text path remains fully usable
-without any speech pack. See ROADMAP Phase 10.
+Stage 5 (2026-12-13) ships platform adapters behind frozen ports — **no local speech engine is
+selected** and no offline quality claim is made:
 
-## S4 — Nearby communications / P2P: DEFERRED
+- `domain/speech/SpeechPorts.kt`: `SpeechRecognitionPort` (`availability()` +
+  `startListening(): Flow<String>` partial/final) and `SpeechSynthesisPort`
+  (`availability()` + `speak()` + `stop()`), with pure mappings
+  (`SpeechRecognitionMapping` error-code -> message/retryable, `SpeechSynthesisMapping`
+  TTS language-result -> availability, blank text = no-op).
+- `data/platform/AndroidSpeech.kt`: `AndroidSpeechRecognition` uses
+  `SpeechRecognizer` (`ACTION_RECOGNIZE_SPEECH`, FREE_FORM, `en-GB`,
+  `EXTRA_PREFER_OFFLINE` where supported, `callbackFlow`, recogniser destroyed on
+  collector close); listener errors map to the honest reason
+  "Speech service unavailable or requires network". `AndroidSpeechSynthesis` wraps
+  `TextToSpeech` with asynchronous init (!ready -> Unavailable, `en-GB` via
+  `Locale.UK` when available, `QUEUE_FLUSH`).
+- UI (Conversation): the mic button is disabled with an explanation ("Voice input
+  unavailable on this device/offline — type instead") whenever availability is not
+  Available; "Read replies aloud" defaults OFF and TTS stops on screen exit.
+  `RECORD_AUDIO` is declared and requested just-in-time with a rationale before the
+  first mic tap.
 
-One-line pointer: platform nearby-connection options evaluated per plan §8 S4; no mesh/long-range
-claims are made in the UI. See ROADMAP Phase 8.
+Why the engine choice stays DEFERRED: on-device speech availability is
+device-dependent, and the platform recognizer is frequently network-backed — offline
+quality in noise on a representative API-29 device cannot be asserted without
+hardware (D9 still open). Text remains the fully supported path.
+
+Gates still open before any local engine/pack can be adopted (plan §8 S3):
+
+- [ ] Named API-29 reference devices measured: offline accuracy in noise, latency, battery/thermal cost
+- [ ] Whether `EXTRA_PREFER_OFFLINE` actually yields an on-device recogniser per candidate device
+- [ ] Language coverage beyond `en-GB`, pack size vs storage budget, install-without-network path
+- [ ] Licence/bundling for any candidate engine or voice pack (D10)
+
+Kill/degrade outcome (current state): no engine passes yet — voice is an honest,
+optionally-available enhancement; typing is unaffected. See ROADMAP Phase 10.
+
+## S4 — Nearby communications / P2P: DEFERRED (radio transport); message protocol shipped
+
+Stage 5 (2026-12-13) ships the **message protocol only** — **no radio transport, no
+scanning, no pairing/connection, and no mesh/long-range claim of any kind**:
+
+- `domain/communications/Nearby.kt`: `NearbyMessage` (kind
+  HELP_REQUEST/STATUS/LOCATION_SHARE/MEETING_POINT, optional lat/lon+accuracy,
+  created/expires epoch ms, sender label), distinct lifecycle states
+  Drafted/Queued/Sent/Acknowledged/Failed/Expired (never collapsed, never
+  "delivered"), and pure `NearbyMessageStore` logic (expiry sweep -> Expired
+  terminal excluded from sendable; dedup by id with duplicate counting; ack only
+  QUEUED/SENT -> ACKNOWLEDGED with unknown ids ignored+counted; expiry<=created
+  validation).
+- `NearbyProvider` port: production default `UnavailableNearbyProvider` returns
+  Unavailable ("No nearby session — Bluetooth/Wi-Fi Direct prototype not enabled")
+  and a typed `UnsupportedCapability` failure on send — **no radio scanning by
+  default**. `BluetoothProbeProvider` (`data/platform/NearbyProviders.kt`) only
+  reports adapter presence/enabled via `BluetoothManager` with typed reasons; it
+  does not scan/connect and never reports Available.
+- UI (Field, "Nearby messages (prototype)"): compose form (kind chips, text,
+  optional include-last-fix checkbox default OFF with consent copy), Queue button
+  saves Drafted->Queued in the **in-memory** store, per-message state chips, and
+  the honest line "No device paired — messages stay queued on this phone".
+  **No permission is declared for scan/connect yet** — the manifest deliberately
+  omits BLUETOOTH/BLUETOOTH_SCAN/BLUETOOTH_CONNECT this stage.
+- Persistence note: queued messages are in-memory this stage. A durable
+  store-forward entity would bump Room to v2 — recorded as a **Stage 6 schema-v2
+  migration candidate** (no schema change in Stage 5).
+
+Gates still open before any transport can be adopted (plan §8 S4):
+
+- [ ] Real device pairing/consent tests across manufacturers/Android versions (range measured, never marketed)
+- [ ] Bluetooth vs Wi-Fi Direct behaviour with radios off, battery cost of any discovery window
+- [ ] Security/authentication of peer messages; expiry/dedup behaviour over a live link
+- [ ] Permission design (scan/connect/location-adjacent) and visible radio-use indication
+
+Kill/degrade outcome (current state): protocol + honest queue only; the radio
+transport stays deferred pending device pairing tests. See ROADMAP Phase 8.

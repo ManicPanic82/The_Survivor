@@ -15,11 +15,18 @@ import com.manicpanic82.survivor.data.local.WaypointRepositoryImpl
 import com.manicpanic82.survivor.data.local.DataStoreWeatherCache
 import com.manicpanic82.survivor.data.local.EmergencyContactRepositoryImpl
 import com.manicpanic82.survivor.data.local.PreparednessRepositoryImpl
+import com.manicpanic82.survivor.data.platform.AndroidSpeechRecognition
+import com.manicpanic82.survivor.data.platform.AndroidSpeechSynthesis
+import com.manicpanic82.survivor.data.platform.BluetoothProbeProvider
 import com.manicpanic82.survivor.data.platform.CapabilityServiceImpl
 import com.manicpanic82.survivor.data.platform.CompassProviderImpl
 import com.manicpanic82.survivor.data.platform.ConnectivityMonitorImpl
 import com.manicpanic82.survivor.data.platform.LocationProviderImpl
 import com.manicpanic82.survivor.data.platform.PowerProfileImpl
+import com.manicpanic82.survivor.domain.camera.PhotoStore
+import com.manicpanic82.survivor.domain.communications.NearbyMessageStore
+import com.manicpanic82.survivor.domain.communications.NearbyProvider
+import com.manicpanic82.survivor.domain.communications.UnavailableNearbyProvider
 import com.manicpanic82.survivor.domain.environment.CachedOnlyWeatherProvider
 import com.manicpanic82.survivor.domain.navigation.BearingOnlyRoutingEngine
 import com.manicpanic82.survivor.domain.navigation.NoMapDataProvider
@@ -64,6 +71,18 @@ class AppContainer(context: Context) {
     val emergencyContactRepository = EmergencyContactRepositoryImpl(database)
     val weatherCache = DataStoreWeatherCache(appContext)
     val weatherProvider = CachedOnlyWeatherProvider(weatherCache)
+    // Stage 5 (Phases 8/10): nearby message protocol only — production provider is
+    // Unavailable (no radio session/scan/connect, spike S4 deferred); the Bluetooth
+    // probe only reports adapter presence/state for honest UI copy.
+    val nearbyMessageStore = NearbyMessageStore()
+    val nearbyProvider: NearbyProvider = UnavailableNearbyProvider()
+    val bluetoothProbeProvider = BluetoothProbeProvider(appContext)
+    // Stage 5 (Phase 10): photos are local-only capture storage; no upload code exists.
+    val photoStore = PhotoStore(File(appContext.filesDir, "photos"))
+    // Stage 5 (Phase 10, spike S3): platform speech adapters behind domain ports;
+    // availability is reported honestly per device (recognizer may be network-backed).
+    val speechRecognition = AndroidSpeechRecognition(appContext)
+    val speechSynthesis = AndroidSpeechSynthesis(appContext)
     val knowledgeRepository = RoomKnowledgeRepositoryImpl(database)
     val provenanceRecorder = InMemoryProvenanceRecorder()
     var capabilityServiceRef: CapabilityServiceImpl? = null

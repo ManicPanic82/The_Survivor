@@ -109,8 +109,19 @@ import com.manicpanic82.survivor.domain.navigation.RouteRequest
 import com.manicpanic82.survivor.domain.SafetyContext
 import com.manicpanic82.survivor.domain.SafetyDecision
 import com.manicpanic82.survivor.domain.SafetySupervisor
+import com.manicpanic82.survivor.domain.CapabilityState
 import com.manicpanic82.survivor.domain.Situation
 import com.manicpanic82.survivor.domain.SituationRules
+import com.manicpanic82.survivor.domain.communications.NearbyKind
+import com.manicpanic82.survivor.domain.communications.NearbyMessage
+import com.manicpanic82.survivor.domain.speech.SpeechAvailability
+import androidx.compose.foundation.Image
+import androidx.compose.material3.Checkbox
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.content.ContextCompat
+import android.content.pm.PackageManager
+import java.io.File
 import com.manicpanic82.survivor.domain.SituationState
 import com.manicpanic82.survivor.ui.theme.DangerRed
 import java.util.UUID
@@ -896,6 +907,17 @@ private fun FieldScreen(
     var bearingPlan by remember { mutableStateOf<RoutePlan?>(null) }
     var bearingError by remember { mutableStateOf<String?>(null) }
     var bearingForWaypoint by remember { mutableStateOf<String?>(null) }
+    // Stage 5 (Phase 8): nearby prototype form state. Messages persist in-memory this
+    // stage (durable store-forward needs the v2 Room schema — Stage 6 candidate).
+    var nearbyKind by remember { mutableStateOf(NearbyKind.HELP_REQUEST) }
+    var nearbyText by remember { mutableStateOf("") }
+    var nearbyIncludeLocation by remember { mutableStateOf(false) }
+    var nearbyMessages by remember { mutableStateOf(container.nearbyMessageStore.all()) }
+    var nearbyStatus by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        container.nearbyMessageStore.expireSweep(System.currentTimeMillis())
+        nearbyMessages = container.nearbyMessageStore.all()
+    }
     val compass by container.compassProvider.readings.collectAsState(
         initial = CompassReading.unavailable()
     )
@@ -1145,6 +1167,105 @@ private fun FieldScreen(
                 }
             }
         }
+
+        // Stage 5 (Phase 8, spike S4): nearby message protocol prototype. No radio
+        // session exists yet — messages queue on this phone only, honestly labelled.
+        HorizontalDivider()
+        Text("Nearby messages (prototype)", style = MaterialTheme.typography.titleMedium)
+        val probeState = container.bluetoothProbeProvider.capability()
+        val probeText = when (probeState) {
+            is CapabilityState.Available -> "Bluetooth available (probe only)"
+            is CapabilityState.Degraded -> probeState.detail
+            is CapabilityState.Unavailable -> probeState.detail
+        }
+        Text(probeText, style = MaterialTheme.typography.bodySmall)
+        Text(
+            "No device paired — messages stay queued on this phone. " +
+                "Bluetooth/Wi-Fi Direct short-range exchange is not enabled in this build (spike S4 deferred); " +
+                "nothing is scanned, paired or connected.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text("Message type", style = MaterialTheme.typography.bodyMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (k in NearbyKind.entries) {
+                if (k == nearbyKind) {
+                    Button(onClick = { nearbyKind = k }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(k.name) }
+                } else {
+                    OutlinedButton(onClick = { nearbyKind = k }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(k.name) }
+                }
+            }
+        }
+        OutlinedTextField(
+            value = nearbyText,
+            onValueChange = { nearbyText = it },
+            label = { Text("Message") },
+            placeholder = { Text("e.g. Need help at the car park") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = false,
+            maxLines = 3,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = nearbyIncludeLocation, onCheckedChange = { nearbyIncludeLocation = it })
+            Column {
+                Text("Include my last location", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    "Off by default. Only tick this if you want your last GPS fix (with accuracy) stored with the queued message on this phone.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+        Button(
+            onClick = {
+                val text = nearbyText.trim()
+                if (text.isNotEmpty()) {
+                    val now = System.currentTimeMillis()
+                    val fix = lastFix
+                    val includeFix = nearbyIncludeLocation && fix != null
+                    val message = NearbyMessage(
+                        id = UUID.randomUUID().toString(),
+                        kind = nearbyKind,
+                        bodyText = text,
+                        latitude = if (includeFix) fix.latitude else null,
+                        longitude = if (includeFix) fix.longitude else null,
+                        accuracyM = if (includeFix) fix.accuracyM else null,
+                        createdAtEpochMs = now,
+                        expiresAtEpochMs = now + 86_400_000L, // queued messages expire after 24h
+                        senderLabel = "This phone",
+                    )
+                    when (val result = container.nearbyMessageStore.queue(message, now)) {
+                        is AppResult.Success -> {
+                            nearbyMessages = container.nearbyMessageStore.all()
+                            nearbyStatus = if (nearbyIncludeLocation && fix == null)
+                                "Queued without location — no fix available. Messages stay queued on this phone."
+                            else "Queued on this phone. No device paired, so nothing has been sent anywhere."
+                            nearbyText = ""
+                        }
+                        is AppResult.Failure -> nearbyStatus =
+                            "Could not queue this message (${result.error.message}). Nothing was sent."
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            enabled = nearbyText.isNotBlank(),
+        ) { Text("Queue message") }
+        nearbyStatus?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        if (nearbyMessages.isEmpty()) {
+            Text("No nearby messages queued yet.", style = MaterialTheme.typography.bodyMedium)
+        } else {
+            for (msg in nearbyMessages) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("${msg.kind.name} · ${msg.state.label()}", style = MaterialTheme.typography.bodyLarge)
+                        Text(msg.bodyText, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "From: ${msg.senderLabel}" + if (msg.latitude != null) " · location included (±${(msg.accuracyM ?: 0f).toInt()} m)" else " · no location included",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        Text("Expires epoch ${msg.expiresAtEpochMs}", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
     }
     if (showRationale) {
         AlertDialog(
@@ -1190,6 +1311,67 @@ private fun ConversationScreen(
     var input by remember { mutableStateOf("") }
     var showEmergencyButton by remember { mutableStateOf(false) }
     val conversationScope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    // Stage 5 (Phase 10, spike S3): honest voice availability + read-aloud (default OFF).
+    val speechAvailability = remember(container) {
+        container?.speechRecognition?.availability()
+            ?: SpeechAvailability.Unavailable("Voice input unavailable on this device")
+    }
+    var readAloud by remember { mutableStateOf(false) }
+    var voiceStatus by remember { mutableStateOf<String?>(null) }
+    var listening by remember { mutableStateOf(false) }
+    var showMicRationale by remember { mutableStateOf(false) }
+    DisposableEffect(container) {
+        onDispose { container?.speechSynthesis?.stop() }
+    }
+    val lastAssistantBody = messages.lastOrNull { it.role == MessageRole.ASSISTANT }?.body
+    LaunchedEffect(lastAssistantBody, readAloud) {
+        val body = lastAssistantBody
+        if (readAloud && !body.isNullOrBlank()) {
+            container?.speechSynthesis?.speak(body)
+        } else if (!readAloud) {
+            container?.speechSynthesis?.stop()
+        }
+    }
+    fun startListening() {
+        val recognition = container?.speechRecognition ?: run {
+            voiceStatus = "Voice input unavailable on this device — type instead"
+            return
+        }
+        listening = true
+        voiceStatus = "Listening… speak now"
+        conversationScope.launch {
+            try {
+                recognition.startListening().collect { transcript ->
+                    input = transcript
+                    voiceStatus = "Heard: $transcript"
+                }
+            } catch (e: Exception) {
+                voiceStatus = "${e.message ?: "Speech service unavailable or requires network"} — type instead"
+            } finally {
+                listening = false
+            }
+        }
+    }
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startListening()
+        else voiceStatus = "Microphone permission denied — type instead. Voice is optional and the text path is unaffected."
+    }
+
+    // Stage 5 (Phase 10): local-only photo attachment. No upload code exists.
+    var attachedPhoto by remember { mutableStateOf<File?>(null) }
+    var showCamera by remember { mutableStateOf(false) }
+    var showCameraRationale by remember { mutableStateOf(false) }
+    var photoStatus by remember { mutableStateOf<String?>(null) }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) showCamera = true
+        else photoStatus = "Camera permission denied — you can still type your message. No photo was taken."
+    }
 
     Column(
         modifier = Modifier
@@ -1252,6 +1434,104 @@ private fun ConversationScreen(
             ) { Text("Open Emergency — call 999 / 112 first if someone is in danger") }
         }
 
+        // Voice input (spike S3): mic stays visible but disabled with an explanation
+        // when recognition is unavailable — typing always remains available.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val micEnabled = speechAvailability is SpeechAvailability.Available && !listening
+            Button(
+                onClick = {
+                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                        PackageManager.PERMISSION_GRANTED
+                    if (granted) startListening() else showMicRationale = true
+                },
+                modifier = Modifier.heightIn(min = 56.dp),
+                enabled = micEnabled,
+            ) { Text(if (listening) "Listening…" else "Voice input") }
+            Column(modifier = Modifier.weight(1f)) {
+                if (speechAvailability is SpeechAvailability.Unavailable) {
+                    Text(
+                        "Voice input unavailable on this device/offline — type instead",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        (speechAvailability as SpeechAvailability.Unavailable).reason,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else {
+                    Text(
+                        "Voice recognition may need a network-backed service on some devices. Typing always works.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+        voiceStatus?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+
+        // Read replies aloud (default OFF).
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Read replies aloud", style = MaterialTheme.typography.bodyLarge)
+                Text("Uses this device's text-to-speech when available. Off by default.", style = MaterialTheme.typography.bodySmall)
+            }
+            Switch(checked = readAloud, onCheckedChange = { readAloud = it })
+        }
+
+        // Photo attachment (Phase 10): local capture only, never uploaded.
+        OutlinedButton(
+            onClick = {
+                val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                    PackageManager.PERMISSION_GRANTED
+                if (granted) showCamera = true else showCameraRationale = true
+            },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        ) { Text("Attach photo") }
+        photoStatus?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        attachedPhoto?.let { file ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val thumbnail = remember(file.absolutePath) { decodeThumbnail(file)?.asImageBitmap() }
+                    if (thumbnail != null) {
+                        Image(bitmap = thumbnail, contentDescription = "Attached photo preview", modifier = Modifier.height(120.dp))
+                    }
+                    Text("[photo: ${file.name} — stored locally]", style = MaterialTheme.typography.bodyLarge)
+                    Text("Photo stays on this phone", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Survivor cannot identify plants/medical conditions from photos.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedButton(
+                        onClick = { attachedPhoto = null },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text("Remove photo chip") }
+                }
+            }
+        }
+        if (showCamera && container != null) {
+            CameraCapturePanel(
+                photoStore = container.photoStore,
+                onPhotoCaptured = { file ->
+                    attachedPhoto = file
+                    showCamera = false
+                    photoStatus = "Photo saved on this phone: ${file.name}"
+                },
+                onError = { message ->
+                    photoStatus = message
+                    showCamera = false
+                },
+                onClose = {
+                    showCamera = false
+                    photoStatus = "No photo taken. You can still type your message."
+                },
+            )
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1296,7 +1576,9 @@ private fun ConversationScreen(
                                 },
                                 isSample = hits.any { it.isSample },
                             )
-                            onSend(q, reply, hits)
+                            val photoNote = attachedPhoto?.let { "\n[photo: ${it.name} — stored locally]" } ?: ""
+                            attachedPhoto = null
+                            onSend(q + photoNote, reply, hits)
                         }
                     }
                 },
@@ -1304,6 +1586,35 @@ private fun ConversationScreen(
                 enabled = input.isNotBlank()
             ) { Text("Send") }
         }
+    }
+
+    if (showMicRationale) {
+        AlertDialog(
+            onDismissRequest = { showMicRationale = false },
+            title = { Text("Use the microphone for voice input?") },
+            text = { Text("Survivor uses the microphone only while you tap Voice input, to turn speech into text on this device. Some phones use a network-backed recogniser; if it is unavailable, Survivor says so and typing still works. You can deny this and keep typing.") },
+            confirmButton = {
+                Button(onClick = {
+                    showMicRationale = false
+                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }) { Text("Continue") }
+            },
+            dismissButton = { TextButton(onClick = { showMicRationale = false }) { Text("Not now") } },
+        )
+    }
+    if (showCameraRationale) {
+        AlertDialog(
+            onDismissRequest = { showCameraRationale = false },
+            title = { Text("Use the camera to attach a photo?") },
+            text = { Text("Survivor uses the camera only when you tap Attach photo. The photo is saved in app-private storage on this phone and is never uploaded. Survivor cannot identify plants or medical conditions from photos. You can deny this and keep typing.") },
+            confirmButton = {
+                Button(onClick = {
+                    showCameraRationale = false
+                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                }) { Text("Continue") }
+            },
+            dismissButton = { TextButton(onClick = { showCameraRationale = false }) { Text("Not now") } },
+        )
     }
 }
 

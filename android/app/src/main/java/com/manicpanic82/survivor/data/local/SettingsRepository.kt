@@ -16,6 +16,7 @@ import com.manicpanic82.survivor.domain.DisasterProfileSettings
 import com.manicpanic82.survivor.domain.DomainError
 import com.manicpanic82.survivor.domain.SettingsMapping
 import com.manicpanic82.survivor.domain.SettingsRepositoryPort
+import com.manicpanic82.survivor.domain.training.TrainingLogic
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -46,6 +47,30 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepositoryPort {
 
     override suspend fun setThemeDark(dark: Boolean?): AppResult<Unit> = update { it.copy(themeDark = dark) }
     override suspend fun setOnboardingSeen(): AppResult<Unit> = update { it.copy(onboardingSeen = true) }
+
+    /** Completed lesson ids (DataStore CSV, stage 5 — no Room schema bump). */
+    val completedLessons: Flow<Set<String>> = store.data
+        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+        .map { TrainingLogic.completedFromCsv(it[Keys.LESSONS_COMPLETED]) }
+
+    /** Daily reminder opt-in (default OFF; missing key means off). */
+    val remindersEnabled: Flow<Boolean> = store.data
+        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+        .map { it[Keys.REMINDERS_ENABLED] == true }
+
+    suspend fun setLessonCompleted(lessonId: String, completed: Boolean): AppResult<Unit> = try {
+        store.edit { p ->
+            val current = TrainingLogic.completedFromCsv(p[Keys.LESSONS_COMPLETED]).toMutableSet()
+            if (completed) current += lessonId else current -= lessonId
+            p[Keys.LESSONS_COMPLETED] = TrainingLogic.toCsv(current)
+        }
+        AppResult.Success(Unit)
+    } catch (e: Exception) { AppResult.Failure(DomainError.CorruptResource) }
+
+    suspend fun setRemindersEnabled(enabled: Boolean): AppResult<Unit> = try {
+        store.edit { p -> p[Keys.REMINDERS_ENABLED] = enabled }
+        AppResult.Success(Unit)
+    } catch (e: Exception) { AppResult.Failure(DomainError.CorruptResource) }
 
     private fun Flow<Preferences>.mapPrefs(): Flow<AppSettings> = map { it.toSettings() }
     private fun Preferences.toSettings(): AppSettings = SettingsMapping.settings(
@@ -78,5 +103,7 @@ class SettingsRepositoryImpl(context: Context) : SettingsRepositoryPort {
         val ALLOW_METERED = booleanPreferencesKey("allow_metered_downloads")
         val STORAGE_BUDGET_MB = intPreferencesKey("storage_budget_mb")
         val ONBOARDING_SEEN = booleanPreferencesKey("onboarding_seen")
+        val LESSONS_COMPLETED = stringPreferencesKey("lessons_completed_csv")
+        val REMINDERS_ENABLED = booleanPreferencesKey("reminders_enabled")
     }
 }
