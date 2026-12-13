@@ -60,10 +60,17 @@ interface LocationSnapshotDao {
 
 @Dao
 interface PackDao {
-    @Query("SELECT * FROM knowledge_packs WHERE packId = :packId AND version = :version")
-    fun knowledgeFlow(packId: String, version: String): Flow<KnowledgePackEntity?>
+    // Latest record for the pack (any version): the DB-seeded row ("0.1.0") and the
+    // file-installed pack ("0.1.0-sample") are different versions of the same pack,
+    // and Settings must show whichever is current, not an exact-version miss.
+    // ACTIVE first, then newest: installer demotes the previous ACTIVE row with the
+    // same `now` timestamp as the new ACTIVE record, so updatedAt alone ties.
+    @Query("SELECT * FROM knowledge_packs WHERE packId = :packId ORDER BY CASE WHEN state = 'ACTIVE' THEN 0 ELSE 1 END, updatedAt DESC LIMIT 1")
+    fun knowledgeFlow(packId: String): Flow<KnowledgePackEntity?>
     @Query("SELECT * FROM knowledge_packs WHERE packId = :packId ORDER BY updatedAt DESC LIMIT 1")
     suspend fun knowledgeLatest(packId: String): KnowledgePackEntity?
+    @Query("SELECT * FROM knowledge_packs WHERE packId = :packId AND version = :version")
+    suspend fun knowledgeByIdVersion(packId: String, version: String): KnowledgePackEntity?
     @Query("SELECT * FROM knowledge_packs WHERE packId = :packId AND state = 'ACTIVE' ORDER BY updatedAt DESC LIMIT 1")
     suspend fun knowledgeActive(packId: String): KnowledgePackEntity?
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsertKnowledge(e: KnowledgePackEntity)

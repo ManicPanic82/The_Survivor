@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -126,6 +127,9 @@ import android.content.pm.PackageManager
 import java.io.File
 import com.manicpanic82.survivor.domain.SituationState
 import com.manicpanic82.survivor.ui.theme.DangerRed
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -139,6 +143,10 @@ private enum class Destination {
 }
 
 private const val DEFAULT_SESSION_ID = "default-session"
+
+/** Human-readable local date/time for stored epoch-ms values (raw epoch was shown to users pre-2026-12-13). */
+private fun formatEpochMs(epochMs: Long): String =
+    SimpleDateFormat("d MMM yyyy, HH:mm", Locale.UK).format(Date(epochMs))
 
 @Composable
 fun SurvivorApp() {
@@ -185,7 +193,13 @@ private fun SurvivorAppContent(container: AppContainer) {
         container.refreshCapabilityRegistry()
         container.ensureKnowledgeSeeded()
         packsSizeBytes = container.packsDirSizeBytes()
-        if (container.packRepository.active(AppContainer.SAMPLE_PACK_ID) == null) {
+        // The DB seed installs an ACTIVE knowledge_packs row with no file/checksum;
+        // install the bundled file pack too (verified copy on disk) unless a
+        // file-backed ACTIVE record already exists. Without this the file pack
+        // never installs on first run (device evidence 2026-12-13: packs = 0 bytes,
+        // Settings contradicted Home capability state).
+        val activePack = container.packRepository.active(AppContainer.SAMPLE_PACK_ID)
+        if (activePack == null || activePack.sha256 == null || activePack.installedPath == null) {
             container.installBundledSamplePack()
             packsSizeBytes = container.packsDirSizeBytes()
         }
@@ -308,36 +322,39 @@ private fun TopBar(
  */
 @Composable
 private fun EmergencyCallBar(onClick: () -> Unit) {
-    Box(
+    // NOTE: never use fillMaxSize()/fillMaxHeight() here. Scaffold measures the
+    // bottomBar slot loosely (up to the full screen height), so a filling child
+    // expands to cover the whole screen (regression caught on-device 2026-12-13).
+    // Wrap content height, fill only the width, keep a >=56dp tap target.
+    Button(
+        onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
+            .navigationBarsPadding()
             .heightIn(min = 56.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "Call emergency services, 999 or 112. Cellular signal is needed to connect."
+            },
+        shape = androidx.compose.ui.graphics.RectangleShape,
+        colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
     ) {
-        Button(
-            onClick = onClick,
-            modifier = Modifier
-                .fillMaxSize()
-                .semantics { contentDescription = "Call emergency services, 999 or 112. Cellular signal is needed to connect." },
-            colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Call,
-                contentDescription = null,
-                modifier = Modifier.size(24.dp)
+        Icon(
+            imageVector = Icons.Filled.Call,
+            contentDescription = null,
+            modifier = Modifier.size(24.dp)
+        )
+        Spacer(modifier = Modifier.size(8.dp))
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = "Call 999 / 112 — cellular signal needed",
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center
             )
-            Spacer(modifier = Modifier.size(8.dp))
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = "Call 999 / 112 — cellular signal needed",
-                    style = MaterialTheme.typography.titleMedium,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = "Opens your phone dialler. Survivor does not place the call.",
-                    style = MaterialTheme.typography.bodySmall,
-                    textAlign = TextAlign.Center
-                )
-            }
+            Text(
+                text = "Opens your phone dialler. Survivor does not place the call.",
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }
@@ -502,7 +519,7 @@ private fun HomeScreen(
                 })
             }
         }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Run self-test") }
-        snapshot.lastSelfTestAt?.let { Text("Last self-test saved locally (epoch $it).", style = MaterialTheme.typography.bodySmall) }
+        snapshot.lastSelfTestAt?.let { Text("Last self-test saved locally (${formatEpochMs(it)}).", style = MaterialTheme.typography.bodySmall) }
 
         Spacer(Modifier.height(4.dp))
 
@@ -1283,7 +1300,7 @@ private fun FieldScreen(
                             "From: ${msg.senderLabel}" + if (msg.latitude != null) " · location included (±${(msg.accuracyM ?: 0f).toInt()} m)" else " · no location included",
                             style = MaterialTheme.typography.bodySmall,
                         )
-                        Text("Expires epoch ${msg.expiresAtEpochMs}", style = MaterialTheme.typography.bodySmall)
+                        Text("Expires ${formatEpochMs(msg.expiresAtEpochMs)}", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -1723,7 +1740,7 @@ private fun DisasterStatusScreen(
             ReadinessRowView(
                 symbol = if (snapshot.lastSelfTestAt != null) "✓" else "?",
                 name = "Last self-test",
-                detail = snapshot.lastSelfTestAt?.let { "Run (epoch $it)" } ?: "Never run — run it from Home",
+                detail = snapshot.lastSelfTestAt?.let { "Run ${formatEpochMs(it)}" } ?: "Never run — run it from Home",
             ),
         )
         for (row in readinessRows) { row }
@@ -1911,7 +1928,7 @@ private fun SettingsScreen(
                 Text("SAMPLE knowledge pack", style = MaterialTheme.typography.titleMedium)
                 Text(
                     if (samplePack == null) "Not installed yet."
-                    else "State: ${samplePack.state.name} · v${samplePack.version} · ${samplePack.signatureStatus.name} (checksum-only until signing closes) · ${samplePack.failureReason ?: "verified by SHA-256"}",
+                    else "State: ${samplePack.state.name} · v${samplePack.version} · ${samplePack.signatureStatus.name} (checksum-only until signing closes) · ${samplePack.failureReason ?: if (samplePack.sha256 != null) "verified by SHA-256" else "bundled seed, no file checksum recorded"}",
                     style = MaterialTheme.typography.bodyLarge)
                 packStatus?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 Button(onClick = { packStatus = "Verifying bundled sample pack…"; onVerifySamplePack() },
