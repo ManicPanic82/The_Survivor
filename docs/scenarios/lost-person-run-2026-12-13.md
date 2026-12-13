@@ -32,6 +32,26 @@ Notes from the run:
 - Driving the device purely over adb was unreliable (process kills, rotation),
   so some results were read from `uiautomator` hierarchy dumps instead of taps.
 
-Remaining to complete the script: physical re-run on current `main` (airplane,
-no-model, no-GPS, process-death, low-battery) after the device is reconnected,
-and the reboot pass with the owner's PIN.
+## Physical re-run on current main (later pass, same day)
+
+- Device: CPH2307, Android 15 / API 35. Build: debug APK from `main` at `68c5a29`
+  (includes #3/#4/#5). Installed with data preserved, so this also exercised the
+  **real-data Room v2 -> v3 migration** (no crash, no data loss observed).
+- Setup: airplane ON, no model, GPS provider OFF, no map pack, battery 38-39 %,
+  Battery Saver off at start.
+
+| # | Step | Result |
+|---|---|---|
+| 1 | Launch, no `FATAL EXCEPTION`, call bar visible | **PASS** |
+| 3 | Lost outdoors: ACTIVE situation; answers Q1/Q2 | **PASS** |
+| 7 | `am force-stop` then relaunch: Emergency resumed at **Question 3 of 4** with the ACTIVE situation | **PASS** - `room`-backed `progress` restored (this was the gap) |
+| 4 | Remaining answers -> procedure "Step 1 of 6", SAMPLE + source chips | **PASS** |
+| 9 | Low-battery: Battery Saver ON -> step and 999/112 bar still available (saver restored OFF afterwards) | **PASS** (nonessential shedding is covered by `PowerPolicy` unit tests, not re-verified visually) |
+| 10 | Close situation -> "Active situation" block removed | **PASS** (history row retained in DB; direct DB inspection not possible - no `sqlite3` on device) |
+| 8 | Reboot pass | **NOT RUN** - needs the owner's lock-screen PIN |
+
+Device notes: the OPlus memory guard can kill the app when switching apps
+(environment, not an app crash); auto-rotate recreates the Activity (state now
+preserved). Airplane mode and Battery Saver were restored after the run.
+
+Remaining to complete the script: the reboot pass, with the owner's PIN.
