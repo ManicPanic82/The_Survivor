@@ -666,8 +666,11 @@ private fun EmergencyScreen(
     onTransition: (SituationState) -> Unit,
 ) {
     var category by remember(initialCategory) { mutableStateOf(initialCategory) }
-    var answers by remember { mutableStateOf(mutableListOf<String>()) }
-    var stepIndex by remember { mutableStateOf(0) }
+    // rememberSaveable: interleaved rotation must not wipe assessment answers
+    // (device evidence 2026-12-13; process-death resume of answers still needs
+    // DB persistence of the session progress).
+    var answers by rememberSaveable { mutableStateOf<MutableList<String>>(arrayListOf()) }
+    var stepIndex by rememberSaveable { mutableStateOf(0) }
     // Stage 3: pure EmergencySession machine drives assessment/stepper state (pause preserves answers).
     var session by remember { mutableStateOf<EmergencySession>(EmergencySession.Idle) }
     val activeSituationId = activeSituation?.id
