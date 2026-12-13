@@ -14,8 +14,12 @@ import kotlinx.coroutines.flow.map
 import java.util.UUID
 
 class PackRepositoryImpl(private val db: SurvivorDatabase) : PackRepositoryPort {
+    // `version` is retained in the port signature for callers, but state is the
+    // latest record for the pack: seeded ("0.1.0") and file-installed
+    // ("0.1.0-sample") rows coexist (installer demotes the seeded ACTIVE row),
+    // so an exact-version query can miss the current record (device bug 2026-12-13).
     override fun packState(packId: String, version: String): Flow<PackInstallRecord?> =
-        db.packDao().knowledgeFlow(packId, version).map { it?.toDomain() }
+        db.packDao().knowledgeFlow(packId).map { it?.toDomain() }
 
     override suspend fun record(record: PackInstallRecord): AppResult<Unit> = try {
         if (record.type == PackType.KNOWLEDGE) {

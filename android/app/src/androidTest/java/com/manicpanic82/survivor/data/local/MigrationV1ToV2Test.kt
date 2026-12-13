@@ -10,9 +10,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Device-only (Stage 6 has no emulator/device: compile-verified via
- * assembleDebugAndroidTest, NOT run here). Creates a v1 database from the
- * exported 1.json schema, inserts a minimal situation row, migrates to v2 and
+ * Device-only instrumented test (run via connectedDebugAndroidTest; verified on
+ * emulator API 33 on 2026-12-13). Creates a v1 database from the exported 1.json
+ * schema (packaged into test assets via the androidTest sourceSet in
+ * build.gradle.kts), inserts a minimal situation row, migrates to v2 and
  * asserts nearby_messages exists while the situation row is preserved.
  */
 @RunWith(AndroidJUnit4::class)

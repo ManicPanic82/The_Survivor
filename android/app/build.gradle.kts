@@ -85,6 +85,16 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+
+    // Room migration tests load exported schemas from test-APK assets
+    // (MigrationTestHelper looks for <DatabaseClassName>/<version>.json).
+    // Without this, MigrationV1ToV2Test fails on-device with
+    // FileNotFoundException for .../SurvivorDatabase/1.json (caught 2026-12-13).
+    sourceSets {
+        getByName("androidTest") {
+            assets.srcDirs("$projectDir/schemas")
+        }
+    }
 }
 
 dependencies {
@@ -118,7 +128,8 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
 
-    // Instrumented tests (compile-only in Stage 6: no device/emulator available).
+    // Instrumented tests: run on emulator/device via connectedDebugAndroidTest
+    // (verified on emulator-5554 API 33, 2026-12-13).
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.core)

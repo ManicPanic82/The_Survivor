@@ -47,17 +47,21 @@ class RoomKnowledgeRepositoryImpl(private val db: SurvivorDatabase) : KnowledgeR
         AppResult.Failure(DomainError.CorruptResource)
     }
 
-    /** Idempotent seed: inserts the SAMPLE pack row + entries only when the table is empty. */
+    /** Idempotent seed: inserts the SAMPLE pack row only if absent (a REPLACE upsert every
+     *  launch would flip a SUPERSEDED seeded row back to ACTIVE and fight the file-pack
+     *  installer), and inserts entries only when the table is empty. */
     suspend fun ensureSeeded(now: Long = System.currentTimeMillis()): AppResult<Unit> = try {
         val dao = db.knowledgeEntryDao()
-        db.packDao().upsertKnowledge(
-            KnowledgePackEntity(
-                packId = SAMPLE_PACK_ID, version = SAMPLE_PACK_VERSION, state = "ACTIVE",
-                source = "bundled-seed:SampleKnowledge", licence = "SAMPLE — unreviewed, project-authored placeholder",
-                sha256 = null, sizeBytes = SampleKnowledge.records.sumOf { it.steps.sumOf { s -> s.length } }.toLong(),
-                region = "UK", minAppVersion = "0.1.0", createdAt = now, updatedAt = now,
-            ),
-        )
+        if (db.packDao().knowledgeByIdVersion(SAMPLE_PACK_ID, SAMPLE_PACK_VERSION) == null) {
+            db.packDao().upsertKnowledge(
+                KnowledgePackEntity(
+                    packId = SAMPLE_PACK_ID, version = SAMPLE_PACK_VERSION, state = "ACTIVE",
+                    source = "bundled-seed:SampleKnowledge", licence = "SAMPLE — unreviewed, project-authored placeholder",
+                    sha256 = null, sizeBytes = SampleKnowledge.records.sumOf { it.steps.sumOf { s -> s.length } }.toLong(),
+                    region = "UK", minAppVersion = "0.1.0", createdAt = now, updatedAt = now,
+                ),
+            )
+        }
         if (dao.count() == 0) {
             SampleKnowledge.records.forEach { rec -> dao.upsert(rec.toEntity(now)) }
         }
