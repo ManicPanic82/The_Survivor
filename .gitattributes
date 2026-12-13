@@ -1,0 +1,15 @@
+# Text files: LF in the repository (Windows CRLF parity for Gradle/CI)
+* text=auto eol=lf
+
+# Windows batch scripts must stay CRLF
+*.bat eol=crlf
+*.cmd eol=crlf
+
+# Binaries — never line-ending converted, never diffed as text
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.apk binary
+*.aab binary
+*.keystore binary
+*.jks binary
