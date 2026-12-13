@@ -115,6 +115,7 @@ import com.manicpanic82.survivor.domain.SafetyDecision
 import com.manicpanic82.survivor.domain.SafetySupervisor
 import com.manicpanic82.survivor.domain.CapabilityState
 import com.manicpanic82.survivor.domain.Situation
+import com.manicpanic82.survivor.domain.SessionProgress
 import com.manicpanic82.survivor.domain.SituationRules
 import com.manicpanic82.survivor.domain.communications.NearbyKind
 import com.manicpanic82.survivor.domain.communications.NearbyMessage
@@ -240,6 +241,15 @@ private fun SurvivorAppContent(container: AppContainer) {
                                 scope.launch {
                                     container.situationRepository.appendCheckpoint(
                                         SituationCheckpoint(id, note, System.currentTimeMillis(), step))
+                                }
+                            }
+                        },
+                        onProgress = { progress ->
+                            // Persist assessment progress so a restored ACTIVE situation
+                            // resumes where it left off (blank clears it).
+                            activeSituation?.let { s ->
+                                scope.launch {
+                                    container.situationRepository.save(s.copy(progress = progress.ifBlank { null }))
                                 }
                             }
                         },
@@ -663,17 +673,28 @@ private fun EmergencyScreen(
     onClearCategory: () -> Unit,
     onCreateOrRestore: (String) -> Unit,
     onCheckpoint: (String, Int?) -> Unit,
+    onProgress: (String) -> Unit,
     onTransition: (SituationState) -> Unit,
 ) {
     var category by remember(initialCategory) { mutableStateOf(initialCategory) }
-    // rememberSaveable: interleaved rotation must not wipe assessment answers
-    // (device evidence 2026-12-13; process-death resume of answers still needs
-    // DB persistence of the session progress).
+    // rememberSaveable: rotation must not wipe assessment answers.
     var answers by rememberSaveable { mutableStateOf<MutableList<String>>(arrayListOf()) }
     var stepIndex by rememberSaveable { mutableStateOf(0) }
     // Stage 3: pure EmergencySession machine drives assessment/stepper state (pause preserves answers).
     var session by remember { mutableStateOf<EmergencySession>(EmergencySession.Idle) }
     val activeSituationId = activeSituation?.id
+
+    // Process-death resume: restore the persisted assessment progress (Room v3
+    // situations.progress) for the ACTIVE situation, so the questionnaire resumes
+    // at the saved question instead of restarting at Question 1.
+    LaunchedEffect(activeSituationId, activeSituation?.progress) {
+        val restored = SessionProgress.decode(activeSituation?.progress)
+        if (restored != null && restored.first in 1..lostOutdoorsQuestions.size) {
+            answers = restored.second.toMutableList()
+            stepIndex = restored.first
+            category = category ?: "Lost outdoors"
+        }
+    }
 
     val sampleRecord = remember(category) {
         when (category) {
@@ -730,6 +751,7 @@ private fun EmergencyScreen(
                         )
                         onCheckpoint("assessment-answer-${stepIndex + 1}: $opt", stepIndex)
                         stepIndex++
+                        onProgress(SessionProgress.encode(stepIndex, answers))
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
                 ) { Text(opt) }
@@ -773,6 +795,7 @@ private fun EmergencyScreen(
                     category = null
                     stepIndex = 0
                     answers = mutableListOf()
+                    onProgress("")
                     onClearCategory()
                 }
             )
@@ -800,6 +823,7 @@ private fun EmergencyScreen(
                 OutlinedButton(onClick = { onTransition(SituationState.ACTIVE) }) { Text("Resume situation") }
             }
             OutlinedButton(onClick = {
+                onProgress("")
                 onTransition(SituationState.CLOSED)
                 category = null; stepIndex = 0; answers = mutableListOf()
             }) { Text("Close situation") }
@@ -810,6 +834,7 @@ private fun EmergencyScreen(
                 category = null
                 stepIndex = 0
                 answers = mutableListOf()
+                onProgress("")
                 onClearCategory()
             }) { Text("Back to categories") }
         }

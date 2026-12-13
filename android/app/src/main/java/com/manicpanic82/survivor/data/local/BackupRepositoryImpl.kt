@@ -78,10 +78,14 @@ class BackupRepositoryImpl(
     }
 
     private fun SituationEntity.toBackup() = BackupSituation(
-        id, state, title, userSummary, riskLevel, disasterProfile, startedAt, updatedAt, closedAt,
+        id = id, state = state, title = title, userSummary = userSummary, riskLevel = riskLevel,
+        disasterProfile = disasterProfile, startedAt = startedAt, updatedAt = updatedAt,
+        closedAt = closedAt, progress = progress,
     )
     private fun BackupSituation.toEntity() = SituationEntity(
-        id, state, title, userSummary, riskLevel, disasterProfile, startedAt, updatedAt, closedAt,
+        id = id, state = state, title = title, userSummary = userSummary, riskLevel = riskLevel,
+        disasterProfile = disasterProfile, startedAt = startedAt, updatedAt = updatedAt,
+        closedAt = closedAt, progress = progress,
     )
     private fun SessionEntity.toBackup() = BackupSession(id, createdAt, updatedAt)
     private fun BackupSession.toEntity() = SessionEntity(id, createdAt, updatedAt)

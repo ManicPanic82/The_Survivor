@@ -60,7 +60,9 @@ data class Situation(
     var state: SituationState,
     val createdAt: Long,
     val title: String = "Situation",
-    val tasks: MutableList<SituationTask> = mutableListOf()
+    val tasks: MutableList<SituationTask> = mutableListOf(),
+    /** Encoded emergency-session progress for restore (see [SessionProgress]). */
+    val progress: String? = null
 ) {
     /** Transitions this situation to [next] if legal; returns true on success. */
     fun transitionTo(next: SituationState): Boolean {
@@ -75,6 +77,26 @@ data class Situation(
             SituationState.PAUSED -> to == SituationState.ACTIVE || to == SituationState.CLOSED
             SituationState.CLOSED -> false
         }
+    }
+}
+
+/**
+ * Encodes the emergency assessment progress (current question index + given answers)
+ * into the single `situations.progress` TEXT column, and back. The unit separator
+ * (\u001F) cannot appear in the fixed assessment option labels.
+ */
+object SessionProgress {
+    private const val SEP = "\u001F"
+
+    fun encode(stepIndex: Int, answers: List<String>): String =
+        (listOf(stepIndex.toString()) + answers).joinToString(SEP)
+
+    /** Returns (stepIndex, answers) or null when [raw] is absent/corrupt. */
+    fun decode(raw: String?): Pair<Int, List<String>>? {
+        if (raw.isNullOrBlank()) return null
+        val parts = raw.split(SEP)
+        val step = parts.firstOrNull()?.toIntOrNull() ?: return null
+        return step to parts.drop(1).filter { it.isNotEmpty() }
     }
 }
 

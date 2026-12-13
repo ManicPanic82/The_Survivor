@@ -43,6 +43,8 @@ data class BackupSituation(
     val id: String, val state: String, val title: String,
     val userSummary: String? = null, val riskLevel: String? = null, val disasterProfile: String? = null,
     val startedAt: Long, val updatedAt: Long, val closedAt: Long? = null,
+    /** Room v3 emergency-session progress (encoded step/answers); optional for older backups. */
+    val progress: String? = null,
 )
 
 @Serializable
