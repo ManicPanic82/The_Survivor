@@ -1,0 +1,93 @@
+package com.manicpanic82.survivor.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface SituationDao {
+    @Query("SELECT * FROM situations WHERE id = :id") suspend fun byId(id: String): SituationEntity?
+    @Query("SELECT * FROM situations WHERE state = 'ACTIVE' ORDER BY startedAt DESC LIMIT 1")
+    fun activeFlow(): Flow<SituationEntity?>
+    @Query("SELECT * FROM situations WHERE state = 'ACTIVE' ORDER BY startedAt DESC LIMIT 1")
+    suspend fun active(): SituationEntity?
+    @Query("SELECT * FROM situations ORDER BY startedAt DESC") fun allFlow(): Flow<List<SituationEntity>>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(e: SituationEntity)
+    @Update suspend fun update(e: SituationEntity)
+}
+
+@Dao
+interface SituationTaskDao {
+    @Query("SELECT * FROM situation_tasks WHERE situationId = :sid ORDER BY createdAt ASC")
+    fun bySituationFlow(sid: String): Flow<List<SituationTaskEntity>>
+    @Query("SELECT * FROM situation_tasks WHERE situationId = :sid ORDER BY createdAt ASC")
+    suspend fun bySituation(sid: String): List<SituationTaskEntity>
+    @Query("SELECT * FROM situation_tasks WHERE id = :id") suspend fun byId(id: String): SituationTaskEntity?
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(e: SituationTaskEntity)
+}
+
+@Dao
+interface MessageDao {
+    @Query("SELECT * FROM messages WHERE sessionId = :sid ORDER BY createdAt ASC, id ASC")
+    fun bySessionFlow(sid: String): Flow<List<MessageEntity>>
+    @Query("SELECT * FROM messages WHERE sessionId = :sid ORDER BY createdAt ASC, id ASC")
+    suspend fun bySession(sid: String): List<MessageEntity>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(e: MessageEntity)
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun ensureSession(e: SessionEntity)
+}
+
+@Dao
+interface WaypointDao {
+    @Query("SELECT * FROM waypoints ORDER BY createdAt ASC") fun allFlow(): Flow<List<WaypointEntity>>
+    @Query("SELECT * FROM waypoints ORDER BY createdAt ASC") suspend fun all(): List<WaypointEntity>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(e: WaypointEntity)
+}
+
+@Dao
+interface LocationSnapshotDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(e: LocationSnapshotEntity)
+    @Query("SELECT * FROM location_snapshots ORDER BY capturedAt DESC LIMIT 1") suspend fun latest(): LocationSnapshotEntity?
+}
+
+@Dao
+interface PackDao {
+    @Query("SELECT * FROM knowledge_packs WHERE packId = :packId AND version = :version")
+    fun knowledgeFlow(packId: String, version: String): Flow<KnowledgePackEntity?>
+    @Query("SELECT * FROM knowledge_packs WHERE packId = :packId ORDER BY updatedAt DESC LIMIT 1")
+    suspend fun knowledgeLatest(packId: String): KnowledgePackEntity?
+    @Query("SELECT * FROM knowledge_packs WHERE packId = :packId AND state = 'ACTIVE' ORDER BY updatedAt DESC LIMIT 1")
+    suspend fun knowledgeActive(packId: String): KnowledgePackEntity?
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsertKnowledge(e: KnowledgePackEntity)
+    @Query("SELECT * FROM resource_packs WHERE packId = :packId AND version = :version")
+    fun resourceFlow(packId: String, version: String): Flow<ResourcePackEntity?>
+    @Query("SELECT * FROM resource_packs WHERE packId = :packId AND state = 'ACTIVE' ORDER BY updatedAt DESC LIMIT 1")
+    suspend fun resourceActive(packId: String): ResourcePackEntity?
+    @Query("SELECT * FROM resource_packs ORDER BY updatedAt DESC") suspend fun allResource(): List<ResourcePackEntity>
+    @Query("SELECT * FROM knowledge_packs ORDER BY updatedAt DESC") suspend fun allKnowledge(): List<KnowledgePackEntity>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsertResource(e: ResourcePackEntity)
+}
+
+@Dao
+interface SyncQueueDao {
+    @Query("SELECT * FROM sync_queue ORDER BY createdAt ASC") fun allFlow(): Flow<List<SyncQueueEntity>>
+    @Query("SELECT * FROM sync_queue WHERE idempotencyKey = :key LIMIT 1") suspend fun byIdempotencyKey(key: String): SyncQueueEntity?
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(e: SyncQueueEntity)
+}
+
+@Dao
+interface ReadinessDao {
+    @Query("SELECT * FROM readiness_checks ORDER BY checkKey ASC") fun allFlow(): Flow<List<ReadinessCheckEntity>>
+    @Query("SELECT MAX(checkedAt) FROM readiness_checks") suspend fun lastRunAt(): Long?
+    @Query("SELECT * FROM readiness_checks ORDER BY checkKey ASC") suspend fun all(): List<ReadinessCheckEntity>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(e: ReadinessCheckEntity)
+}
+
+@Dao
+interface AppStateDao {
+    @Query("SELECT * FROM app_state WHERE id = 'singleton'") fun flow(): Flow<AppStateEntity?>
+    @Query("SELECT * FROM app_state WHERE id = 'singleton'") suspend fun get(): AppStateEntity?
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(e: AppStateEntity)
+}

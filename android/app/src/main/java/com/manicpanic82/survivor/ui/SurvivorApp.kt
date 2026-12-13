@@ -1,7 +1,16 @@
 package com.manicpanic82.survivor.ui
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,8 +56,25 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.manicpanic82.survivor.SurvivorApplication
+import com.manicpanic82.survivor.di.AppContainer
+import com.manicpanic82.survivor.di.LocalAppContainer
+import com.manicpanic82.survivor.domain.AppResult
+import com.manicpanic82.survivor.domain.AppSettings
 import com.manicpanic82.survivor.domain.AssistantReply
 import com.manicpanic82.survivor.domain.CapabilitySnapshot
+import com.manicpanic82.survivor.domain.DisasterProfileSettings
+import com.manicpanic82.survivor.domain.LocationSnapshotRecord
+import com.manicpanic82.survivor.domain.MessageRole
+import com.manicpanic82.survivor.domain.ProvenanceType
+import com.manicpanic82.survivor.domain.ReadinessCheckStatus
+import com.manicpanic82.survivor.domain.SituationCheckpoint
+import com.manicpanic82.survivor.domain.StoredMessage
+import com.manicpanic82.survivor.domain.StoredReadinessCheck
+import com.manicpanic82.survivor.domain.StoredWaypoint
+import com.manicpanic82.survivor.domain.WaypointSource
+import com.manicpanic82.survivor.domain.resources.PackInstallRecord
+import com.manicpanic82.survivor.ui.theme.SurvivorTheme
 import com.manicpanic82.survivor.domain.DeterministicAssistant
 import com.manicpanic82.survivor.domain.DeterministicSearch
 import com.manicpanic82.survivor.domain.ReadinessCalculator
@@ -72,53 +98,115 @@ private enum class Destination {
     HOME, EMERGENCY, FIELD, CONVERSATION, SETTINGS, DISASTER
 }
 
+private const val DEFAULT_SESSION_ID = "default-session"
+
 @Composable
 fun SurvivorApp() {
+    val appContext = LocalContext.current.applicationContext
+    val container = remember(appContext) { (appContext as SurvivorApplication).container }
+    CompositionLocalProvider(LocalAppContainer provides container) {
+        SurvivorAppContent(container)
+    }
+}
+
+@Composable
+private fun SurvivorAppContent(container: AppContainer) {
+    val scope = rememberCoroutineScope()
     var destination by remember { mutableStateOf(Destination.HOME) }
     var showCallConfirm by remember { mutableStateOf(false) }
     var selectedEmergencyCategory by remember { mutableStateOf<String?>(null) }
 
-    // In-memory situation (Room persistence arrives next stage).
-    val situations = remember { mutableStateListOf<Situation>() }
-
-    Scaffold(
-        topBar = {
-            TopBar(
-                destination = destination,
-                onNavigate = { destination = it },
-                onSettings = { destination = Destination.SETTINGS }
-            )
-        },
-        bottomBar = {
-            EmergencyCallBar(onClick = { showCallConfirm = true })
-        }
-    ) { padding ->
-        Box(modifier = Modifier.padding(padding).fillMaxSize()) {
-            when (destination) {
-                Destination.HOME -> HomeScreen(
-                    onNavigate = { destination = it },
-                    onEmergencyCategory = { cat ->
-                        selectedEmergencyCategory = cat
-                        destination = Destination.EMERGENCY
-                    }
-                )
-                Destination.EMERGENCY -> EmergencyScreen(
-                    initialCategory = selectedEmergencyCategory,
-                    situations = situations,
-                    onClearCategory = { selectedEmergencyCategory = null }
-                )
-                Destination.FIELD -> FieldScreen()
-                Destination.CONVERSATION -> ConversationScreen()
-                Destination.SETTINGS -> SettingsScreen()
-                Destination.DISASTER -> DisasterStatusScreen()
-            }
+    val settings by container.settingsRepository.settings.collectAsState(initial = AppSettings())
+    val capability by container.capabilityService.snapshot.collectAsState()
+    val activeSituation by container.situationRepository.active.collectAsState(initial = null)
+    val waypoints by container.waypointRepository.waypoints.collectAsState(initial = emptyList())
+    val messages by container.messageRepository.messages(DEFAULT_SESSION_ID).collectAsState(initial = emptyList())
+    val readinessChecks by container.readinessRepository.checks().collectAsState(initial = emptyList())
+    val samplePack by container.packRepository.packState(AppContainer.SAMPLE_PACK_ID, AppContainer.SAMPLE_PACK_VERSION)
+        .collectAsState(initial = null)
+    var packsSizeBytes by remember { mutableStateOf(0L) }
+    LaunchedEffect(Unit) {
+        container.capabilityService.refreshNow()
+        packsSizeBytes = container.packsDirSizeBytes()
+        if (container.packRepository.active(AppContainer.SAMPLE_PACK_ID) == null) {
+            container.installBundledSamplePack()
+            packsSizeBytes = container.packsDirSizeBytes()
         }
     }
+    val lastSelfTestAt = readinessChecks.maxOfOrNull { it.checkedAt }
+    val snapshot = capability.copy(lastSelfTestAt = lastSelfTestAt)
 
-    if (showCallConfirm) {
-        CallConfirmDialog(
-            onDismiss = { showCallConfirm = false }
-        )
+    SurvivorTheme(darkTheme = settings.themeDark ?: isSystemInDarkTheme()) {
+        Scaffold(
+            topBar = { TopBar(destination = destination, onNavigate = { destination = it }, onSettings = { destination = Destination.SETTINGS }) },
+            bottomBar = { EmergencyCallBar(onClick = { showCallConfirm = true }) }
+        ) { padding ->
+            Box(modifier = Modifier.padding(padding).fillMaxSize()) {
+                when (destination) {
+                    Destination.HOME -> HomeScreen(
+                        snapshot = snapshot, container = container,
+                        onNavigate = { destination = it },
+                        onEmergencyCategory = { cat -> selectedEmergencyCategory = cat; destination = Destination.EMERGENCY },
+                    )
+                    Destination.EMERGENCY -> EmergencyScreen(
+                        initialCategory = selectedEmergencyCategory,
+                        activeSituation = activeSituation,
+                        onClearCategory = { selectedEmergencyCategory = null },
+                        onCreateOrRestore = { title ->
+                            scope.launch { container.situationRepository.createOrRestore(title) }
+                        },
+                        onCheckpoint = { note, step ->
+                            val id = activeSituation?.id
+                            if (id != null) {
+                                scope.launch {
+                                    container.situationRepository.appendCheckpoint(
+                                        SituationCheckpoint(id, note, System.currentTimeMillis(), step))
+                                }
+                            }
+                        },
+                        onTransition = { next ->
+                            activeSituation?.id?.let { id -> scope.launch { container.situationRepository.transition(id, next) } }
+                        },
+                    )
+                    Destination.FIELD -> FieldScreen(
+                        snapshot = snapshot, waypoints = waypoints, container = container,
+                        onAddWaypoint = { name ->
+                            scope.launch {
+                                val now = System.currentTimeMillis()
+                                container.waypointRepository.add(StoredWaypoint(
+                                    id = UUID.randomUUID().toString(), name = name, createdAt = now, updatedAt = now,
+                                    source = WaypointSource.MANUAL))
+                            }
+                        },
+                    )
+                    Destination.CONVERSATION -> ConversationScreen(messages = messages, onSend = { query, reply, hits ->
+                        scope.launch {
+                            val now = System.currentTimeMillis()
+                            container.messageRepository.append(StoredMessage(
+                                UUID.randomUUID().toString(), DEFAULT_SESSION_ID, MessageRole.USER, query, now))
+                            val first = hits.firstOrNull()?.record
+                            container.messageRepository.append(StoredMessage(
+                                id = UUID.randomUUID().toString(), sessionId = DEFAULT_SESSION_ID,
+                                role = MessageRole.ASSISTANT, body = reply.message, createdAt = now + 1,
+                                provenanceType = ProvenanceType.DETERMINISTIC,
+                                knowledgeRefId = first?.id, knowledgePackVersion = first?.version, modelId = null))
+                        }
+                    })
+                    Destination.SETTINGS -> SettingsScreen(
+                        snapshot = snapshot, samplePack = samplePack, packsSizeBytes = packsSizeBytes,
+                        settings = settings,
+                        onVerifySamplePack = { scope.launch { container.installBundledSamplePack(); packsSizeBytes = container.packsDirSizeBytes() } },
+                        onThemeDark = { dark -> scope.launch { container.settingsRepository.setThemeDark(dark) } },
+                    )
+                    Destination.DISASTER -> DisasterStatusScreen(
+                        disaster = settings.disaster,
+                        onSet = { profile -> scope.launch { container.settingsRepository.setDisaster(profile) } },
+                        onClear = { scope.launch { container.settingsRepository.setDisaster(DisasterProfileSettings()) } },
+                    )
+                }
+            }
+        }
+        if (showCallConfirm) CallConfirmDialog(onDismiss = { showCallConfirm = false })
     }
 }
 
@@ -236,21 +324,12 @@ private fun dialNow(context: android.content.Context, number: String) {
 
 @Composable
 private fun HomeScreen(
+    snapshot: CapabilitySnapshot,
+    container: AppContainer,
     onNavigate: (Destination) -> Unit,
     onEmergencyCategory: (String) -> Unit
 ) {
-    val snapshot = remember {
-        CapabilitySnapshot(
-            modelInstalled = false,
-            knowledgePackPresent = false,
-            mapsPresent = false,
-            gpsCapable = null,
-            gpsDetail = "Not checked yet",
-            storageFreeGb = null,
-            batteryPercent = null,
-            lastSelfTestAt = null
-        )
-    }
+    val scope = rememberCoroutineScope()
     val report = remember(snapshot) { ReadinessCalculator.calculate(snapshot) }
 
     Column(
@@ -266,6 +345,18 @@ private fun HomeScreen(
             "Checked from stored capability state. Nothing here needs a network connection.",
             style = MaterialTheme.typography.bodyMedium
         )
+        Button(onClick = {
+            container.capabilityService.refreshNow()
+            scope.launch {
+                val now = System.currentTimeMillis()
+                val fresh = container.capabilityService.snapshot.value.copy(lastSelfTestAt = now)
+                val freshReport = ReadinessCalculator.calculate(fresh)
+                container.readinessRepository.saveAll(freshReport.rows.map { row ->
+                    StoredReadinessCheck(row.resourceKey, ReadinessCheckStatus.valueOf(row.status.name), row.detail, now)
+                })
+            }
+        }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Run self-test") }
+        snapshot.lastSelfTestAt?.let { Text("Last self-test saved locally (epoch $it).", style = MaterialTheme.typography.bodySmall) }
 
         Spacer(Modifier.height(4.dp))
 
@@ -363,13 +454,16 @@ private val lostOutdoorsQuestions = listOf(
 @Composable
 private fun EmergencyScreen(
     initialCategory: String?,
-    situations: MutableList<Situation>,
-    onClearCategory: () -> Unit
+    activeSituation: Situation?,
+    onClearCategory: () -> Unit,
+    onCreateOrRestore: (String) -> Unit,
+    onCheckpoint: (String, Int?) -> Unit,
+    onTransition: (SituationState) -> Unit,
 ) {
     var category by remember(initialCategory) { mutableStateOf(initialCategory) }
     var answers by remember { mutableStateOf(mutableListOf<String>()) }
     var stepIndex by remember { mutableStateOf(0) }
-    var activeSituationId by remember { mutableStateOf<String?>(null) }
+    val activeSituationId = activeSituation?.id
 
     val record = remember(category) {
         when (category) {
@@ -404,23 +498,10 @@ private fun EmergencyScreen(
             for (opt in q.options) {
                 Button(
                     onClick = {
-                        // Create the situation on first answer (in-memory this stage).
-                        if (answers.isEmpty()) {
-                            val now = System.currentTimeMillis()
-                            val created = SituationRules.createActiveIfNone(
-                                existing = situations,
-                                id = UUID.randomUUID().toString(),
-                                createdAt = now,
-                                title = "Lost outdoors"
-                            )
-                            if (created != null) {
-                                situations.add(created)
-                                activeSituationId = created.id
-                            } else {
-                                activeSituationId = SituationRules.activeOrNull(situations)?.id
-                            }
-                        }
+                        // Create-or-restore persisted situation on first answer; checkpoint per answer.
+                        if (answers.isEmpty()) onCreateOrRestore("Lost outdoors")
                         answers = answers.toMutableList().apply { add(opt) }
+                        onCheckpoint("assessment-answer-${stepIndex + 1}: $opt", stepIndex)
                         stepIndex++
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
@@ -429,6 +510,7 @@ private fun EmergencyScreen(
         } else if (record != null) {
             InstructionStepper(
                 record = record,
+                onStepAdvance = { idx -> onCheckpoint("stepper-advance-${record.id}", idx) },
                 onDone = {
                     category = null
                     stepIndex = 0
@@ -438,28 +520,18 @@ private fun EmergencyScreen(
             )
         }
 
-        activeSituationId?.let { id ->
-            val s = situations.firstOrNull { it.id == id }
-            if (s != null) {
-                HorizontalDivider()
-                Text("Active situation: ${s.title} (${s.state.name})", style = MaterialTheme.typography.bodyMedium)
-                if (s.state == SituationState.ACTIVE) {
-                    OutlinedButton(onClick = { s.transitionTo(SituationState.PAUSED) }) {
-                        Text("Pause situation")
-                    }
-                } else if (s.state == SituationState.PAUSED) {
-                    OutlinedButton(onClick = { s.transitionTo(SituationState.ACTIVE) }) {
-                        Text("Resume situation")
-                    }
-                }
-                OutlinedButton(onClick = {
-                    s.transitionTo(SituationState.CLOSED)
-                    activeSituationId = null
-                    category = null
-                    stepIndex = 0
-                    answers = mutableListOf()
-                }) { Text("Close situation") }
+        activeSituation?.let { s ->
+            HorizontalDivider()
+            Text("Active situation: ${s.title} (${s.state.name})", style = MaterialTheme.typography.bodyMedium)
+            if (s.state == SituationState.ACTIVE) {
+                OutlinedButton(onClick = { onTransition(SituationState.PAUSED) }) { Text("Pause situation") }
+            } else if (s.state == SituationState.PAUSED) {
+                OutlinedButton(onClick = { onTransition(SituationState.ACTIVE) }) { Text("Resume situation") }
             }
+            OutlinedButton(onClick = {
+                onTransition(SituationState.CLOSED)
+                category = null; stepIndex = 0; answers = mutableListOf()
+            }) { Text("Close situation") }
         }
 
         if (category != null && category != "Lost outdoors") {
@@ -493,6 +565,7 @@ private fun CategoryTile(title: String, subtitle: String, onSelect: (String) -> 
 @Composable
 private fun InstructionStepper(
     record: com.manicpanic82.survivor.domain.KnowledgeRecord,
+    onStepAdvance: (Int) -> Unit = {},
     onDone: () -> Unit
 ) {
     var index by remember(record.id) { mutableStateOf(0) }
@@ -575,7 +648,7 @@ private fun InstructionStepper(
             }
             if (index < steps.lastIndex) {
                 Button(
-                    onClick = { index++ },
+                    onClick = { onStepAdvance(index); index++ },
                     modifier = Modifier.weight(1f).heightIn(min = 64.dp)
                 ) { Text("Next — I've done this") }
             } else {
@@ -590,24 +663,52 @@ private fun InstructionStepper(
 
 // ------------------------- Field -------------------------
 
-private data class Waypoint(val name: String, val note: String? = null)
-
 @Composable
-private fun FieldScreen() {
+private fun FieldScreen(
+    snapshot: CapabilitySnapshot,
+    waypoints: List<StoredWaypoint>,
+    container: AppContainer,
+    onAddWaypoint: (String) -> Unit,
+) {
     var waypointName by remember { mutableStateOf("") }
-    val waypoints = remember { mutableStateListOf<Waypoint>() }
-    val snapshot = remember {
-        CapabilitySnapshot(
-            modelInstalled = false,
-            knowledgePackPresent = false,
-            mapsPresent = false,
-            gpsCapable = null,
-            gpsDetail = "Not checked — location permission not requested in stage 1",
-            storageFreeGb = null,
-            batteryPercent = null
-        )
-    }
+    var showRationale by remember { mutableStateOf(false) }
+    var locationStatus by remember { mutableStateOf<String?>(null) }
+    var locationFixText by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     val report = remember(snapshot) { ReadinessCalculator.calculate(snapshot) }
+
+    fun requestFreshFix() {
+        scope.launch {
+            locationStatus = "Waiting for a location fix (up to 5 seconds)…"
+            when (val result = container.locationProvider.freshFix(5_000L)) {
+                is AppResult.Success -> {
+                    val fix = result.data
+                    locationFixText = "±${fix.accuracyM.toInt()} m · age ${(fix.ageMs / 1000)}s · ${fix.provider} · ${fix.quality.name}" +
+                        (if (fix.isMock) " · mock location" else "")
+                    locationStatus = "Location fix found (${fix.quality.name})."
+                    val now = System.currentTimeMillis()
+                    container.locationSnapshotRepository.save(LocationSnapshotRecord(
+                        id = UUID.randomUUID().toString(), latitude = fix.latitude, longitude = fix.longitude,
+                        accuracyM = fix.accuracyM, bearingDeg = null, provider = fix.provider,
+                        capturedAt = fix.capturedAt, quality = fix.quality, isMock = fix.isMock))
+                }
+                is AppResult.Failure -> {
+                    locationStatus = if (result.error == com.manicpanic82.survivor.domain.DomainError.PermissionDenied)
+                        "Location permission denied or provider off. You can still add manual waypoints below."
+                    else "No location fix available yet. You can still add manual waypoints below."
+                    locationFixText = null
+                }
+            }
+            container.capabilityService.refreshNow()
+        }
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) requestFreshFix() else locationStatus =
+            "Location permission denied. You can still add manual waypoints below."
+    }
 
     Column(
         modifier = Modifier
@@ -637,6 +738,13 @@ private fun FieldScreen() {
 
         HorizontalDivider()
 
+        Button(onClick = { showRationale = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
+            Text("Use my location")
+        }
+        locationStatus?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        locationFixText?.let { Text("Fix: $it", style = MaterialTheme.typography.bodyLarge) }
+        Text("Coordinates are shown only as accuracy, age and provider. No bearing is invented.", style = MaterialTheme.typography.bodySmall)
+
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("No map pack installed", style = MaterialTheme.typography.titleMedium)
@@ -662,7 +770,7 @@ private fun FieldScreen() {
             onClick = {
                 val name = waypointName.trim()
                 if (name.isNotEmpty()) {
-                    waypoints.add(Waypoint(name = name))
+                    onAddWaypoint(name)
                     waypointName = ""
                 }
             },
@@ -672,7 +780,7 @@ private fun FieldScreen() {
 
         if (waypoints.isEmpty()) {
             Text(
-                "No waypoints yet. Add a named place above; coordinates are not requested in stage 1.",
+                "No waypoints yet. Add a named place above; coordinates are optional.",
                 style = MaterialTheme.typography.bodyMedium
             )
         } else {
@@ -680,22 +788,38 @@ private fun FieldScreen() {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Text(wp.name, style = MaterialTheme.typography.bodyLarge)
-                        Text("Manual entry — no coordinates recorded", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            if (wp.latitude != null) "Saved · ${wp.source.name}" else "Manual entry — no coordinates recorded",
+                            style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
         }
     }
+    if (showRationale) {
+        AlertDialog(
+            onDismissRequest = { showRationale = false },
+            title = { Text("Use your location?") },
+            text = { Text("Survivor uses your location only to show a one-off fix with its accuracy and age, and to save a location snapshot on this device. It is never sent anywhere. You can deny this and still use manual waypoints.") },
+            confirmButton = {
+                Button(onClick = {
+                    showRationale = false
+                    permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                }) { Text("Continue") }
+            },
+            dismissButton = { TextButton(onClick = { showRationale = false }) { Text("Not now") } },
+        )
+    }
 }
 
 // ------------------------- Conversation -------------------------
 
-private data class ChatMessage(val fromUser: Boolean, val text: String, val reply: AssistantReply? = null)
-
 @Composable
-private fun ConversationScreen() {
+private fun ConversationScreen(
+    messages: List<StoredMessage>,
+    onSend: (String, AssistantReply, List<com.manicpanic82.survivor.domain.KnowledgeHit>) -> Unit,
+) {
     var input by remember { mutableStateOf("") }
-    val messages = remember { mutableStateListOf<ChatMessage>() }
 
     Column(
         modifier = Modifier
@@ -726,34 +850,24 @@ private fun ConversationScreen() {
         }
 
         for (msg in messages) {
+            val fromUser = msg.role == MessageRole.USER
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                colors = if (msg.fromUser) {
+                colors = if (fromUser) {
                     CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                 } else {
                     CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 }
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(if (msg.fromUser) "You" else "Survivor", style = MaterialTheme.typography.labelMedium)
-                    Text(msg.text, style = MaterialTheme.typography.bodyLarge)
-                    msg.reply?.let { reply ->
-                        if (reply.isSample) {
-                            Text(
-                                "SAMPLE — unreviewed guidance",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
-                        Text(
-                            DeterministicAssistant.NO_MODEL_LABEL,
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                        if (reply.provenance.isNotEmpty()) {
+                    Text(if (fromUser) "You" else "Survivor", style = MaterialTheme.typography.labelMedium)
+                    Text(msg.body, style = MaterialTheme.typography.bodyLarge)
+                    if (!fromUser) {
+                        Text("SAMPLE — unreviewed guidance", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+                        Text(DeterministicAssistant.NO_MODEL_LABEL, style = MaterialTheme.typography.labelMedium)
+                        if (msg.knowledgeRefId != null) {
                             Text("Sources:", style = MaterialTheme.typography.labelMedium)
-                            reply.provenance.forEach { p ->
-                                Text("• $p", style = MaterialTheme.typography.bodySmall)
-                            }
+                            Text("• ${msg.knowledgeRefId}@${msg.knowledgePackVersion ?: "?"} (${msg.provenanceType?.name ?: "DETERMINISTIC"})", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -777,10 +891,9 @@ private fun ConversationScreen() {
                 onClick = {
                     val q = input.trim()
                     if (q.isNotEmpty()) {
-                        messages.add(ChatMessage(fromUser = true, text = q))
                         val hits = DeterministicSearch.search(q)
                         val reply = DeterministicAssistant.answer(q, hits)
-                        messages.add(ChatMessage(fromUser = false, text = reply.message, reply = reply))
+                        onSend(q, reply, hits)
                         input = ""
                     }
                 },
@@ -794,11 +907,15 @@ private fun ConversationScreen() {
 // ------------------------- Disaster status -------------------------
 
 @Composable
-private fun DisasterStatusScreen() {
-    var profileType by remember { mutableStateOf("") }
-    var sinceText by remember { mutableStateOf("") }
+private fun DisasterStatusScreen(
+    disaster: DisasterProfileSettings,
+    onSet: (DisasterProfileSettings) -> Unit,
+    onClear: () -> Unit,
+) {
+    var profileType by remember(disaster.type) { mutableStateOf(disaster.type ?: "") }
+    var sinceText by remember(disaster.sinceText) { mutableStateOf(disaster.sinceText ?: "") }
     var showClearConfirm by remember { mutableStateOf(false) }
-    var active by remember { mutableStateOf(false) }
+    val active = disaster.active
 
     Column(
         modifier = Modifier
@@ -834,7 +951,7 @@ private fun DisasterStatusScreen() {
                 singleLine = true
             )
             Button(
-                onClick = { active = true },
+                onClick = { onSet(DisasterProfileSettings(active = true, type = profileType.trim(), sinceText = sinceText.trim().ifBlank { null }, sinceEpochMs = System.currentTimeMillis())) },
                 modifier = Modifier.heightIn(min = 56.dp).fillMaxWidth(),
                 enabled = profileType.isNotBlank()
             ) { Text("Set disaster profile") }
@@ -861,7 +978,7 @@ private fun DisasterStatusScreen() {
             text = { Text("This removes the manually entered disaster profile. It does not delete any situations, waypoints, or stored guidance.") },
             confirmButton = {
                 Button(onClick = {
-                    active = false
+                    onClear()
                     profileType = ""
                     sinceText = ""
                     showClearConfirm = false
@@ -877,21 +994,19 @@ private fun DisasterStatusScreen() {
 // ------------------------- Settings -------------------------
 
 @Composable
-private fun SettingsScreen() {
+private fun SettingsScreen(
+    snapshot: CapabilitySnapshot,
+    samplePack: PackInstallRecord?,
+    packsSizeBytes: Long,
+    settings: AppSettings,
+    onVerifySamplePack: () -> Unit,
+    onThemeDark: (Boolean?) -> Unit,
+) {
     var reduceMotion by remember { mutableStateOf(false) }
     var largeTextNote by remember { mutableStateOf(false) }
-
-    val snapshot = remember {
-        CapabilitySnapshot(
-            modelInstalled = false,
-            knowledgePackPresent = false,
-            mapsPresent = false,
-            gpsCapable = null,
-            storageFreeGb = null,
-            batteryPercent = null
-        )
-    }
+    var packStatus by remember { mutableStateOf<String?>(null) }
     val report = remember(snapshot) { ReadinessCalculator.calculate(snapshot) }
+    val darkChecked = settings.themeDark == true
 
     Column(
         modifier = Modifier
@@ -934,16 +1049,35 @@ private fun SettingsScreen() {
             )
         }
         Text(
-            "Model: not installed. Knowledge pack: not installed. Map pack: not installed. " +
-                "Downloads are not available in stage 1 and nothing is fetched automatically.",
+            "Model: not installed. Map pack: not installed. Nothing is fetched automatically; " +
+                "pack downloads run only from the explicit button below (bundled sample copy, offline).",
             style = MaterialTheme.typography.bodyMedium
+        )
+        Text("Packs storage used: $packsSizeBytes bytes. Storage budget: ${settings.storageBudgetMb} MB.", style = MaterialTheme.typography.bodyLarge)
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("SAMPLE knowledge pack", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (samplePack == null) "Not installed yet."
+                    else "State: ${samplePack.state.name} · v${samplePack.version} · ${samplePack.signatureStatus.name} (checksum-only until signing closes) · ${samplePack.failureReason ?: "verified by SHA-256"}",
+                    style = MaterialTheme.typography.bodyLarge)
+                packStatus?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                Button(onClick = { packStatus = "Verifying bundled sample pack…"; onVerifySamplePack() },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Download / verify sample pack") }
+            }
+        }
+        SettingSwitchRow(
+            title = "Dark theme",
+            subtitle = "Persisted in DataStore settings. Off follows your system appearance until toggled.",
+            checked = darkChecked,
+            onCheckedChange = { onThemeDark(it) }
         )
 
         HorizontalDivider()
         Text("About", style = MaterialTheme.typography.titleMedium)
         Text(
-            "The Survivor stage 1 shell. All state is held in memory only this stage; " +
-                "persistence (Room/DataStore) arrives next stage. Emergency calling opens your " +
+            "The Survivor stage 2 shell. Situations, waypoints, messages and settings persist locally " +
+                "(Room/DataStore) and restore after process death. Emergency calling opens your " +
                 "phone dialler — Survivor never places a call itself.",
             style = MaterialTheme.typography.bodyMedium
         )

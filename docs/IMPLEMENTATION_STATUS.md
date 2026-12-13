@@ -7,8 +7,8 @@ Roadmap coverage tracker (ROADMAP §§6/13). A phase/milestone counts complete o
 | Phase | Milestone | Scope | Status |
 |---|---|---|---|
 | 0 | M0 | Product definition, offline contract, engineering controls, CI | **In progress** — docs/hygiene/CI landed 2026-12-13; Android scaffold in `android/` is the next stage (parallel workstream) |
-| 1 | M1 | Resilient Android shell (Everyday/Emergency/Field/DisasterStatus) | Not started — android module, next stage |
-| 2 | M2 | Local data + resource-pack manager | Not started — android module, next stage |
+| 1 | M1 | Resilient Android shell (Everyday/Emergency/Field/DisasterStatus) | **Stage 1 landed 2026-12-13** (`3b914dc`) — shell + deterministic domain, 26 tests, lint 0 errors |
+| 2 | M2 | Local data + resource-pack manager | **Stage 2 implemented 2026-12-13 (uncommitted, pending main-agent verification)** — Room v1 (`exportSchema=true`, schemas committed), DataStore settings, repositories, pack installer/downloader/WorkManager, connectivity/capability/location platform adapters; 42 JVM tests pass, lint 0 errors, clean assembleDebug green. Physical-device/offline/reboot gates still pending (no emulator/device in this stage) |
 | — | Slice | First vertical slice (§16 lost-person; late M2, separately gated) | Not started — android module, next stage |
 | 3 | M3 | Resident local intelligence (on-device model + deterministic fallback) | Not started |
 | 4 | M4 | Safety supervisor + emergency workflows | Not started |
@@ -51,3 +51,5 @@ Copied from plan §11 (2026-12-12). **Provisional defaults dated 2026-12-13, pen
 | — | Seed-pack authorship/reviewer workflow + revalidation after reviewDate | Open — **SAMPLE watermark until expert review** |
 
 Single-active-situation enforcement is adopted (max-one-ACTIVE in repository transaction; plan §4). Device environment and version pins are recorded in [ADR-0001](ADR/0001-bootstrap-versions.md).
+
+Stage-2 pins (verified live against maven-metadata 2026-12-13): Room `2.8.5`, KSP `2.2.21-2.0.5` (Kotlin 2.2.21 train), DataStore-preferences `1.3.0`, WorkManager-ktx `2.12.0`. ADR-0002 persistence: **Accepted (v1 schema) 2026-12-13** — see ADR index; signature status remains `UNVERIFIED` until D6b closes.

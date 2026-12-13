@@ -1,0 +1,76 @@
+package com.manicpanic82.survivor.di
+
+import android.content.Context
+import androidx.compose.runtime.staticCompositionLocalOf
+import com.manicpanic82.survivor.data.local.LocationSnapshotRepositoryImpl
+import com.manicpanic82.survivor.data.local.MessageRepositoryImpl
+import com.manicpanic82.survivor.data.local.PackRepositoryImpl
+import com.manicpanic82.survivor.data.local.ReadinessRepositoryImpl
+import com.manicpanic82.survivor.data.local.SettingsRepositoryImpl
+import com.manicpanic82.survivor.data.local.SituationRepositoryImpl
+import com.manicpanic82.survivor.data.local.SurvivorDatabase
+import com.manicpanic82.survivor.data.local.SyncQueueRepositoryImpl
+import com.manicpanic82.survivor.data.local.WaypointRepositoryImpl
+import com.manicpanic82.survivor.data.platform.CapabilityServiceImpl
+import com.manicpanic82.survivor.data.platform.ConnectivityMonitorImpl
+import com.manicpanic82.survivor.data.platform.LocationProviderImpl
+import com.manicpanic82.survivor.data.resources.HttpPackDownloader
+import com.manicpanic82.survivor.data.resources.PackDownloader
+import com.manicpanic82.survivor.data.resources.PackInstaller
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import java.io.File
+
+/** Manual DI composition root (plan §2/§4). UI consumes domain ports only. */
+class AppContainer(context: Context) {
+    private val appContext = context.applicationContext
+    val database: SurvivorDatabase = SurvivorDatabase.provide(appContext)
+    val settingsRepository = SettingsRepositoryImpl(appContext)
+    val situationRepository = SituationRepositoryImpl(database)
+    val messageRepository = MessageRepositoryImpl(database)
+    val waypointRepository = WaypointRepositoryImpl(database)
+    val locationSnapshotRepository = LocationSnapshotRepositoryImpl(database)
+    val readinessRepository = ReadinessRepositoryImpl(database)
+    val packRepository = PackRepositoryImpl(database)
+    val syncQueueRepository = SyncQueueRepositoryImpl(database)
+    val connectivityMonitor = ConnectivityMonitorImpl(appContext)
+    val locationProvider = LocationProviderImpl(appContext)
+    val packDownloader: PackDownloader = HttpPackDownloader()
+    val packsRoot: File = File(appContext.filesDir, "packs").apply { mkdirs() }
+    val packInstaller = PackInstaller(packsRoot, packRepository)
+
+    // Active-pack lookups are suspending Room reads; capability snapshot queries them best-effort.
+    val capabilityService = CapabilityServiceImpl(
+        appContext,
+        hasActiveKnowledgePack = { runBlocking { packRepository.active(SAMPLE_PACK_ID) != null } },
+        knowledgePackVersionProvider = { runBlocking { packRepository.active(SAMPLE_PACK_ID)?.version } },
+    )
+
+    fun packsDirSizeBytes(): Long = packsRoot.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+    /** Bundled-sample install (offline-deterministic): copy asset to staging, verify sha+size via installer. */
+    suspend fun installBundledSamplePack(): com.manicpanic82.survivor.domain.AppResult<Unit> {
+        val bytes = appContext.assets.open("sample-knowledge.txt").use { it.readBytes() }
+        val sha = com.manicpanic82.survivor.data.resources.IntegrityVerifier.sha256(bytes)
+        val manifest = com.manicpanic82.survivor.domain.resources.PackManifest(
+            id = SAMPLE_PACK_ID, version = SAMPLE_PACK_VERSION,
+            type = com.manicpanic82.survivor.domain.resources.PackType.KNOWLEDGE,
+            region = "UK", minAppVersion = "0.1.0", sizeBytes = bytes.size.toLong(),
+            source = "bundled-asset:sample-knowledge.txt", licence = "SAMPLE — unreviewed, project-authored placeholder",
+            sha256 = sha, requiredStorageBytes = bytes.size.toLong(),
+        )
+        val staging = packInstaller.stagingDir(manifest.id, manifest.version)
+        staging.mkdirs()
+        java.io.File(staging, "payload.bin").writeBytes(bytes)
+        return packInstaller.installFromStaged(manifest)
+    }
+
+    companion object {
+        const val SAMPLE_PACK_ID = "sample-knowledge"
+        const val SAMPLE_PACK_VERSION = "0.1.0-sample"
+    }
+}
+
+val LocalAppContainer = staticCompositionLocalOf<AppContainer> {
+    error("AppContainer not provided — wrap content in SurvivorApp / set from SurvivorApplication")
+}

@@ -1,0 +1,22 @@
+SAMPLE — unreviewed guidance. Not expert-verified. Do not treat as authoritative.
+
+1. lost-outdoors-stop-and-call (v0.1-sample)
+Lost outdoors — stop and call for help
+Stop walking. Continuing without a known direction usually makes the situation worse.
+Sit down somewhere safe to think. Check yourself and anyone with you for injury.
+If you have mobile signal, call 999 / 112 and describe your location as precisely as you can.
+Stay in place once you have called, unless staying is unsafe. Keep your phone on and conserve battery.
+
+2. keep-warm-and-signal (v0.1-sample)
+Keep warm and signal for rescue
+Put on dry layers if available; windproof outer layer reduces heat loss.
+Shelter from wind and rain using terrain, trees, or a bivvy/tarp if carried.
+Signal at regular intervals: three whistle blasts or torch flashes, pause, repeat.
+Keep your phone warm against your body to preserve battery.
+
+3. severe-bleeding-escalation (v0.1-sample)
+Severe bleeding — call emergency services first
+Call 999 / 112 immediately. Say clearly that someone is bleeding heavily and give your location.
+Apply firm, steady pressure over the wound with a clean cloth or dressing.
+Keep pressure on until emergency services take over or you are able to hand over safely.
+Keep the casualty warm and still while waiting. Monitor breathing.
