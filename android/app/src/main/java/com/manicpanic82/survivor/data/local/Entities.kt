@@ -18,6 +18,8 @@ data class SituationEntity(
     val userSummary: String? = null,
     val riskLevel: String? = null,
     val disasterProfile: String? = null,
+    /** v3: encoded emergency-session progress (assessment step + answers) for process-death resume. */
+    val progress: String? = null,
     val startedAt: Long,
     val updatedAt: Long,
     val closedAt: Long? = null,

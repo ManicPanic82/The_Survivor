@@ -23,6 +23,17 @@ val MIGRATION_1_2: Migration = object : Migration(1, 2) {
     }
 }
 
+/**
+ * v2 -> v3: adds situations.progress (encoded assessment step/answers) so a
+ * restored ACTIVE situation resumes where it left off instead of restarting
+ * at Question 1 (lost-person acceptance run, CPH2307, 2026-12-13).
+ */
+val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `situations` ADD COLUMN `progress` TEXT DEFAULT NULL")
+    }
+}
+
 @Database(
     entities = [
         SituationEntity::class, SituationTaskEntity::class, SessionEntity::class, MessageEntity::class,
@@ -31,7 +42,7 @@ val MIGRATION_1_2: Migration = object : Migration(1, 2) {
         PreparednessItemEntity::class, SyncQueueEntity::class, ReadinessCheckEntity::class, AppStateEntity::class,
         NearbyMessagesEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class SurvivorDatabase : RoomDatabase() {
@@ -53,7 +64,7 @@ abstract class SurvivorDatabase : RoomDatabase() {
         // Explicit migrations only — NO destructive fallback anywhere (ADR-0002).
         fun provide(context: Context): SurvivorDatabase =
             Room.databaseBuilder(context.applicationContext, SurvivorDatabase::class.java, "survivor.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

@@ -101,10 +101,10 @@ class SituationRepositoryImpl(private val db: SurvivorDatabase) : SituationRepos
 
     private fun SituationEntity.toDomain() = Situation(
         id = id, state = runCatching { SituationState.valueOf(state) }.getOrDefault(SituationState.PAUSED),
-        createdAt = startedAt, title = title,
+        createdAt = startedAt, title = title, progress = progress,
     )
     private fun Situation.toEntity(startedAt: Long, now: Long) = SituationEntity(
-        id = id, state = state.name, title = title, startedAt = startedAt, updatedAt = now,
+        id = id, state = state.name, title = title, progress = progress, startedAt = startedAt, updatedAt = now,
         closedAt = if (state == SituationState.CLOSED) now else null,
     )
     private fun SituationTaskEntity.toDomain() = SituationTask(
