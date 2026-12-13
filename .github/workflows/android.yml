@@ -1,0 +1,68 @@
+name: Android
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      # Guard: secrets/keys must never be tracked. Runs from the repo root
+      # (step-level working-directory overrides the job default).
+      - name: Secrets guard
+        working-directory: ${{ github.workspace }}
+        run: |
+          if git ls-files | grep -E 'local\.properties|\.keystore$|\.jks$|keystore\.properties$'; then
+            echo "::error::Forbidden tracked secret file (local.properties / keystore) found"
+            exit 1
+          fi
+          echo "OK: no secrets tracked"
+
+      # Starter offline-architecture check: emergency calling must go through
+      # ACTION_DIAL (tel:999/112); CALL_PHONE must never be declared. Extended
+      # with the full architecture rules (no network imports in ui/domain, etc.)
+      # as the scaffold lands.
+      - name: Offline-architecture starter check (no CALL_PHONE)
+        working-directory: ${{ github.workspace }}
+        run: |
+          if grep -rn --include='AndroidManifest.xml' --exclude-dir=build 'CALL_PHONE' android; then
+            echo "::error::CALL_PHONE permission declared — forbidden. Use ACTION_DIAL for 999/112."
+            exit 1
+          fi
+          echo "OK: no CALL_PHONE permission declared"
+
+      # Full offline-architecture rules (Stage 6): manifest permission allowlist,
+      # no CALL_PHONE/Bluetooth permissions, no HTTP stacks in ui/domain or outside
+      # data/resources. Runs BEFORE the Gradle step. pwsh is preinstalled on
+      # ubuntu-latest runners; the same script runs locally on Windows.
+      - name: Offline-architecture check (pwsh)
+        working-directory: ${{ github.workspace }}
+        shell: pwsh
+        run: ./tools/check-offline-architecture.ps1
+
+      - name: Install Android SDK platform 36
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-36 build-tools;36.0.0
+
+      - name: Build, unit test, lint
+        run: |
+          chmod +x ./gradlew
+          ./gradlew clean assembleDebug testDebugUnitTest lintDebug

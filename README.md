@@ -1,0 +1,59 @@
+# The Survivor
+
+An offline-first Resident Emergency Intelligence system for Android.
+
+> **Core promise:** When the network disappears, The Survivor does not disappear with it.
+
+[ROADMAP.md](ROADMAP.md) is the source of truth for product direction, scope and sequencing.
+
+## Status
+
+A native-Android rebuild (committed through Stage 5 at `3768593`; Stage 6 hardening is in the working tree, uncommitted). Nothing here is a shipped or validated emergency, medical, navigation or communications service, and nothing should be relied on in a real emergency. Features are built incrementally against the offline-first contract in [ROADMAP.md §4](ROADMAP.md#4-non-negotiable-offline-first-contract); release gates still require physical-device validation, expert content review and licences (see [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) and [docs/SPIKES.md](docs/SPIKES.md)).
+
+> **Disclaimer — read before relying on anything in this repository:** shipped guidance is **SAMPLE content: project-authored, unreviewed by qualified experts, and not approved medical/first-aid advice**. This build has **not been validated on any physical device or emulator** (JVM unit tests, lint and builds only; the instrumented migration test is compile-verified, not run). It is **not for real emergency reliance**. The Survivor does not replace emergency services (999/112), clinicians, trained rescuers or professional navigation judgement, and does not guarantee connectivity, location accuracy or message delivery.
+
+### What exists now (Stage 6 tree)
+
+- App shell (Home/Emergency/Field/Conversation/Disaster/Preparedness/Settings) with persistent Emergency call bar (ACTION_DIAL, never places calls).
+- Room persistence (schema v2) + DataStore settings: situations, tasks, conversations, waypoints, contacts, preparedness; explicit `Migration(1,2)`, no destructive fallback.
+- Deterministic guidance + SAMPLE knowledge pack (keyword search over stored rows; FTS deferred, spike S5); resident-intelligence ports with deterministic fallback (real model deferred, spike S1).
+- Readiness self-test and power profiles; Field GPS/compass with straight-line bearing only (maps/routing provider deferred, spike S2).
+- Preparedness checklists/inventory, training lessons, opt-in daily reminders, emergency contacts.
+- CameraX local photo capture (stored on-device, never uploaded); platform speech adapters with honest availability (local speech engine deferred, spike S3).
+- Nearby message protocol with a **durable** on-device queue (Room v2) — prototype only: no radio transport, nothing is sent anywhere (spike S4).
+- Offline backup export/import (JSON file in `filesDir/exports`, share via OS, SAF import with fresh ids), startup database integrity check, minified unsigned release build configuration.
+
+## Build
+
+Requires JDK 17 and Android SDK 36 (compile/target API 36, min API 29 — see [ADR-0001](docs/ADR/0001-bootstrap-versions.md)).
+
+```powershell
+cd android
+.\gradlew.bat assembleDebug testDebugUnitTest lintDebug
+```
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [ROADMAP.md](ROADMAP.md) | Product vision, phases, milestones, gates (source of truth) |
+| [docs/OFFLINE_CONTRACT.md](docs/OFFLINE_CONTRACT.md) | What must work locally, connectivity states, sync rules |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Layering, frozen ports, trust boundaries |
+| [docs/SAFETY_SPECIFICATION.md](docs/SAFETY_SPECIFICATION.md) | Safety rules, supervisor semantics, non-goals |
+| [docs/PRIVACY_AND_DATA.md](docs/PRIVACY_AND_DATA.md) | Local-first data, permissions, logging exclusions |
+| [docs/TEST_STRATEGY.md](docs/TEST_STRATEGY.md) | Offline test matrix, suites, physical-device gate |
+| [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) | Phase/milestone tracker, decision log (D1–D12, Q0) |
+| [docs/ADR/](docs/ADR/) | Architecture decision records |
+| [docs/scenarios/lost-person.md](docs/scenarios/lost-person.md) | First vertical-slice acceptance script |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Branch/PR flow, definition of done |
+| [SECURITY.md](SECURITY.md) | Threat summary, reporting |
+
+## Licence
+
+Undecided (decision D10). **All rights reserved** until a licence is chosen and recorded. Do not assume reuse or redistribution rights.
+
+## Provisional Phase-0 defaults (pending owner confirmation, 2026-12-13)
+
+- Emergency numbers: UK-first — 999 primary, 112 secondary.
+- `applicationId`: `com.manicpanic82.survivor`.
+- Distribution: undecided (Google Play AAB vs sideload APK).

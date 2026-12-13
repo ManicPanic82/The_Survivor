@@ -1,0 +1,20 @@
+# Local SDK / signing configuration (never commit)
+local.properties
+keystore.properties
+*.keystore
+*.jks
+
+# Gradle / build outputs
+.gradle/
+**/build/
+
+# IDE
+.idea/
+*.iml
+
+# OS noise
+.DS_Store
+Thumbs.db
+
+# Tooling state
+.opencode/

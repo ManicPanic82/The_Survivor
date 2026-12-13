@@ -1,0 +1,95 @@
+package com.manicpanic82.survivor.data.resources
+
+import com.manicpanic82.survivor.domain.AppResult
+import com.manicpanic82.survivor.domain.PackRepositoryPort
+import com.manicpanic82.survivor.domain.resources.PackInstallRecord
+import com.manicpanic82.survivor.domain.resources.PackManifest
+import com.manicpanic82.survivor.domain.resources.PackState
+import com.manicpanic82.survivor.domain.resources.PackType
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+private class FakePackRepo : PackRepositoryPort {
+    val records = MutableStateFlow<List<PackInstallRecord>>(emptyList())
+    override fun packState(packId: String, version: String): Flow<PackInstallRecord?> =
+        records.map { list -> list.lastOrNull { it.packId == packId && it.version == version } }
+    override suspend fun record(record: PackInstallRecord): AppResult<Unit> {
+        records.value = records.value.filterNot { it.packId == record.packId && it.version == record.version } + record
+        return AppResult.Success(Unit)
+    }
+    override suspend fun active(packId: String): PackInstallRecord? =
+        records.value.lastOrNull { it.packId == packId && it.state == PackState.ACTIVE }
+    override suspend fun all(): List<PackInstallRecord> = records.value
+}
+
+class PackInstallerTest {
+    private fun manifest(version: String, payload: ByteArray, sha: String? = IntegrityVerifier.sha256(payload)) =
+        PackManifest("test-pack", version, PackType.KNOWLEDGE, "UK", "0.1.0", payload.size.toLong(),
+            "test", "test-licence", sha256 = sha, requiredStorageBytes = payload.size.toLong())
+
+    private fun stage(installer: PackInstaller, version: String, payload: ByteArray) {
+        val dir = installer.stagingDir("test-pack", version); dir.mkdirs()
+        File(dir, "payload.bin").writeBytes(payload)
+    }
+
+    @Test fun `success activates atomically and retains previous as superseded`(): Unit = runBlocking {
+        val root = createTempDir(); val repo = FakePackRepo(); val installer = PackInstaller(root, repo)
+        stage(installer, "1", "v1".toByteArray())
+        assertTrue(installer.installFromStaged(manifest("1", "v1".toByteArray())) is AppResult.Success)
+        stage(installer, "2", "v2-longer".toByteArray())
+        assertTrue(installer.installFromStaged(manifest("2", "v2-longer".toByteArray())) is AppResult.Success)
+        assertEquals("2", repo.active("test-pack")?.version)
+        assertEquals(PackState.SUPERSEDED, repo.all().first { it.version == "1" }.state)
+        assertTrue(installer.activeDir("test-pack", "1").exists())
+        assertTrue(installer.activeDir("test-pack", "2").exists())
+        root.deleteRecursively()
+    }
+
+    @Test fun `corrupt sha quarantined and previous stays active`(): Unit = runBlocking {
+        val root = createTempDir(); val repo = FakePackRepo(); val installer = PackInstaller(root, repo)
+        stage(installer, "1", "good".toByteArray())
+        installer.installFromStaged(manifest("1", "good".toByteArray()))
+        stage(installer, "2", "evil".toByteArray())
+        val bad = manifest("2", "evil".toByteArray(), sha = "0".repeat(64))
+        val result = installer.installFromStaged(bad)
+        assertTrue(result is AppResult.Failure)
+        assertEquals(PackState.CORRUPT, repo.all().first { it.version == "2" }.state)
+        assertEquals("1", repo.active("test-pack")?.version)
+        root.deleteRecursively()
+    }
+
+    @Test fun `fake downloader receives resume offset and downloads whole payload`(): Unit = runBlocking {
+        val root = createTempDir()
+        val dest = File(root, "payload.bin")
+        var seenResume = -1L
+        val fake = object : PackDownloader {
+            override suspend fun download(url: String, destFile: File, resumeFromBytes: Long, etag: String?): String? {
+                seenResume = resumeFromBytes
+                val full = "full-payload".toByteArray()
+                java.io.RandomAccessFile(destFile, "rw").use { it.seek(resumeFromBytes); it.write(full, resumeFromBytes.toInt(), full.size - resumeFromBytes.toInt()) }
+                return "etag-1"
+            }
+        }
+        dest.writeBytes("full".toByteArray()) // pretend first 4 bytes already downloaded
+        val etag = fake.download("https://example.invalid/pack", dest, resumeFromBytes = 4L, etag = null)
+        assertEquals(4L, seenResume); assertEquals("etag-1", etag)
+        assertEquals("full-payload", dest.readText())
+        root.deleteRecursively()
+    }
+
+    @Test fun `insufficient storage refused before activation`(): Unit = runBlocking {
+        val root = createTempDir(); val repo = FakePackRepo()
+        val installer = PackInstaller(root, repo, freeBytesProvider = { 0L })
+        stage(installer, "1", "data".toByteArray())
+        val result = installer.installFromStaged(manifest("1", "data".toByteArray()))
+        assertTrue(result is AppResult.Failure)
+        assertEquals(null, repo.active("test-pack"))
+        root.deleteRecursively()
+    }
+}

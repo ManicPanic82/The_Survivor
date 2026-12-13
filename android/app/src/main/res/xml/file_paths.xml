@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Backup export sharing only (Stage 6): filesDir/exports, shared on explicit user action. -->
+<paths>
+    <files-path name="exports" path="exports/" />
+</paths>
