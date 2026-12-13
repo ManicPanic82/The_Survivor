@@ -23,8 +23,12 @@ import com.manicpanic82.survivor.data.platform.CompassProviderImpl
 import com.manicpanic82.survivor.data.platform.ConnectivityMonitorImpl
 import com.manicpanic82.survivor.data.platform.LocationProviderImpl
 import com.manicpanic82.survivor.data.platform.PowerProfileImpl
+import com.manicpanic82.survivor.data.local.BackupRepositoryImpl
+import com.manicpanic82.survivor.data.local.RoomNearbyMessageStore
+import com.manicpanic82.survivor.domain.backup.BackupFileStore
+import com.manicpanic82.survivor.domain.backup.IntegrityStatus
+import com.manicpanic82.survivor.domain.backup.mapQuickCheck
 import com.manicpanic82.survivor.domain.camera.PhotoStore
-import com.manicpanic82.survivor.domain.communications.NearbyMessageStore
 import com.manicpanic82.survivor.domain.communications.NearbyProvider
 import com.manicpanic82.survivor.domain.communications.UnavailableNearbyProvider
 import com.manicpanic82.survivor.domain.environment.CachedOnlyWeatherProvider
@@ -43,6 +47,9 @@ import com.manicpanic82.survivor.domain.intelligence.ToolPipeline
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -74,7 +81,17 @@ class AppContainer(context: Context) {
     // Stage 5 (Phases 8/10): nearby message protocol only — production provider is
     // Unavailable (no radio session/scan/connect, spike S4 deferred); the Bluetooth
     // probe only reports adapter presence/state for honest UI copy.
-    val nearbyMessageStore = NearbyMessageStore()
+    // Stage 6: the queue is now durable (Room v2 nearby_messages, Migration(1,2));
+    // same transition semantics as the in-memory domain store, which remains the
+    // JVM-tested reference implementation of NearbyTransitions.
+    val nearbyMessageStore = RoomNearbyMessageStore(database)
+    // Stage 6 (Phase 2/13): offline backup export/import to filesDir/exports (no cloud).
+    val backupFileStore = BackupFileStore(File(appContext.filesDir, "exports"))
+    val backupRepository = BackupRepositoryImpl(database, backupFileStore)
+    // Stage 6 (Phase 13): async startup integrity check; Unknown until it runs,
+    // Corrupt only banners on Home — it can never block the Emergency path.
+    private val _integrityStatus = MutableStateFlow<IntegrityStatus>(IntegrityStatus.Unknown)
+    val integrityStatus: StateFlow<IntegrityStatus> = _integrityStatus.asStateFlow()
     val nearbyProvider: NearbyProvider = UnavailableNearbyProvider()
     val bluetoothProbeProvider = BluetoothProbeProvider(appContext)
     // Stage 5 (Phase 10): photos are local-only capture storage; no upload code exists.
@@ -111,6 +128,15 @@ class AppContainer(context: Context) {
 
     init {
         seedScope.launch { knowledgeRepository.ensureSeeded() }
+        seedScope.launch {
+            _integrityStatus.value = runCatching {
+                val rows = mutableListOf<String>()
+                database.openHelper.writableDatabase.query("PRAGMA quick_check").use { cursor ->
+                    while (cursor.moveToNext()) rows += cursor.getString(0) ?: ""
+                }
+                mapQuickCheck(rows)
+            }.getOrDefault(IntegrityStatus.Unknown)
+        }
     }
 
     /** Awaitable seed hook for UI startup (idempotent). */

@@ -3,6 +3,8 @@ package com.manicpanic82.survivor.ui
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
+import androidx.core.content.FileProvider
+import com.manicpanic82.survivor.domain.backup.IntegrityStatus
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -251,6 +253,7 @@ private fun SurvivorAppContent(container: AppContainer) {
                         }
                     })
                     Destination.SETTINGS -> SettingsScreen(
+                        container = container,
                         snapshot = snapshot, samplePack = samplePack, packsSizeBytes = packsSizeBytes,
                         settings = settings, powerSnapshot = powerSnapshot,
                         onVerifySamplePack = { scope.launch { container.installBundledSamplePack(); packsSizeBytes = container.packsDirSizeBytes() } },
@@ -395,6 +398,9 @@ private fun HomeScreen(
 ) {
     val scope = rememberCoroutineScope()
     val report = remember(snapshot) { ReadinessCalculator.calculate(snapshot) }
+    // Stage 6 integrity: Unknown/Ok show nothing; Corrupt banners here only.
+    // The persistent Emergency call bar is outside this screen and never blocked.
+    val integrityStatus by container.integrityStatus.collectAsState()
 
     Column(
         modifier = Modifier
@@ -404,6 +410,20 @@ private fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Offline readiness", style = MaterialTheme.typography.titleLarge)
+
+        if (integrityStatus is IntegrityStatus.Corrupt) {
+            val corrupt = integrityStatus as IntegrityStatus.Corrupt
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Database check failed — export a backup now", style = MaterialTheme.typography.titleMedium)
+                    Text("Detail: ${corrupt.detail}", style = MaterialTheme.typography.bodyMedium)
+                    Button(
+                        onClick = { onNavigate(Destination.SETTINGS) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                    ) { Text("Open Settings to export a backup") }
+                }
+            }
+        }
 
         // Phase 7 power banner: copy is derived only from PowerPolicy actions, never over-claimed.
         if (powerSnapshot.profile != PowerLevel.NORMAL) {
@@ -907,15 +927,15 @@ private fun FieldScreen(
     var bearingPlan by remember { mutableStateOf<RoutePlan?>(null) }
     var bearingError by remember { mutableStateOf<String?>(null) }
     var bearingForWaypoint by remember { mutableStateOf<String?>(null) }
-    // Stage 5 (Phase 8): nearby prototype form state. Messages persist in-memory this
-    // stage (durable store-forward needs the v2 Room schema — Stage 6 candidate).
+    // Stage 5 (Phase 8): nearby prototype form state. Stage 6: messages persist
+    // durably (Room v2 nearby_messages); behaviour/UI copy unchanged.
     var nearbyKind by remember { mutableStateOf(NearbyKind.HELP_REQUEST) }
     var nearbyText by remember { mutableStateOf("") }
     var nearbyIncludeLocation by remember { mutableStateOf(false) }
-    var nearbyMessages by remember { mutableStateOf(container.nearbyMessageStore.all()) }
+    var nearbyMessages by remember { mutableStateOf<List<NearbyMessage>>(emptyList()) }
     var nearbyStatus by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
-        container.nearbyMessageStore.expireSweep(System.currentTimeMillis())
+        // all() sweeps expiry on load (same semantics as the in-memory store).
         nearbyMessages = container.nearbyMessageStore.all()
     }
     val compass by container.compassProvider.readings.collectAsState(
@@ -1232,16 +1252,18 @@ private fun FieldScreen(
                         expiresAtEpochMs = now + 86_400_000L, // queued messages expire after 24h
                         senderLabel = "This phone",
                     )
-                    when (val result = container.nearbyMessageStore.queue(message, now)) {
-                        is AppResult.Success -> {
-                            nearbyMessages = container.nearbyMessageStore.all()
-                            nearbyStatus = if (nearbyIncludeLocation && fix == null)
-                                "Queued without location — no fix available. Messages stay queued on this phone."
-                            else "Queued on this phone. No device paired, so nothing has been sent anywhere."
-                            nearbyText = ""
+                    scope.launch {
+                        when (val result = container.nearbyMessageStore.queue(message, now)) {
+                            is AppResult.Success -> {
+                                nearbyMessages = container.nearbyMessageStore.all()
+                                nearbyStatus = if (nearbyIncludeLocation && fix == null)
+                                    "Queued without location — no fix available. Messages stay queued on this phone."
+                                else "Queued on this phone. No device paired, so nothing has been sent anywhere."
+                                nearbyText = ""
+                            }
+                            is AppResult.Failure -> nearbyStatus =
+                                "Could not queue this message (${result.error.message}). Nothing was sent."
                         }
-                        is AppResult.Failure -> nearbyStatus =
-                            "Could not queue this message (${result.error.message}). Nothing was sent."
                     }
                 }
             },
@@ -1776,6 +1798,7 @@ private fun DisasterStatusScreen(
 
 @Composable
 private fun SettingsScreen(
+    container: AppContainer,
     snapshot: CapabilitySnapshot,
     samplePack: PackInstallRecord?,
     packsSizeBytes: Long,
@@ -1789,6 +1812,28 @@ private fun SettingsScreen(
     var packStatus by remember { mutableStateOf<String?>(null) }
     val report = remember(snapshot) { ReadinessCalculator.calculate(snapshot) }
     val darkChecked = settings.themeDark == true
+    // Stage 6 backup (Phase 2/13): export to filesDir/exports + share; import via SAF.
+    val backupScope = rememberCoroutineScope()
+    val backupContext = LocalContext.current
+    var backupStatus by remember { mutableStateOf<String?>(null) }
+    var lastExportFile by remember { mutableStateOf<File?>(null) }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            backupScope.launch {
+                val text = runCatching {
+                    backupContext.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                }.getOrNull()
+                if (text == null) {
+                    backupStatus = "Import failed: could not read that file. Nothing was imported."
+                } else when (val result = container.backupRepository.importFromJson(text)) {
+                    is AppResult.Success -> backupStatus =
+                        "Backup imported as new copies (${result.data.summary()}). Existing records were not changed or deleted."
+                    is AppResult.Failure -> backupStatus =
+                        "Import failed (${result.error.message}). Nothing was imported."
+                }
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -1879,6 +1924,54 @@ private fun SettingsScreen(
             checked = darkChecked,
             onCheckedChange = { onThemeDark(it) }
         )
+
+        HorizontalDivider()
+        Text("Backup", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Export writes a JSON backup file on this phone (filesDir/exports). It includes situations, " +
+                "tasks, conversation messages, waypoints, emergency contacts and preparedness items. " +
+                "Excluded: location snapshots, downloaded packs/models, readiness checks, the sync queue " +
+                "and queued nearby messages. A backup is sensitive — it contains your messages, contacts " +
+                "and waypoint coordinates — so only share it deliberately. Importing adds new copies with " +
+                "new ids; nothing existing is overwritten or deleted. No cloud is involved.",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Button(
+            onClick = {
+                backupScope.launch {
+                    when (val result = container.backupRepository.exportFromDb()) {
+                        is AppResult.Success -> {
+                            lastExportFile = File(result.data.filePath)
+                            backupStatus = "Backup exported to ${result.data.filePath} (${result.data.countsText()})."
+                        }
+                        is AppResult.Failure -> backupStatus =
+                            "Export failed (${result.error.message}). Nothing was written."
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+        ) { Text("Export backup") }
+        OutlinedButton(
+            onClick = {
+                val file = lastExportFile
+                if (file != null && file.exists()) {
+                    val uri = FileProvider.getUriForFile(backupContext, "${backupContext.packageName}.fileprovider", file)
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/json"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    backupContext.startActivity(Intent.createChooser(intent, "Share backup"))
+                }
+            },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            enabled = lastExportFile != null
+        ) { Text("Share exported backup") }
+        OutlinedButton(
+            onClick = { importLauncher.launch(arrayOf("application/json")) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+        ) { Text("Import backup") }
+        backupStatus?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
 
         HorizontalDivider()
         Text("About", style = MaterialTheme.typography.titleMedium)

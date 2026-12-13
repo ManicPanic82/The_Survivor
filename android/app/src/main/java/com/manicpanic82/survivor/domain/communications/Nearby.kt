@@ -28,6 +28,61 @@ enum class NearbyState {
 
     /** Terminal states never transition again. */
     fun isTerminal(): Boolean = this == ACKNOWLEDGED || this == FAILED || this == EXPIRED
+
+    companion object {
+        /**
+         * Stored TEXT -> state (Room v2 durable store, Stage 6).
+         * Unknown text (corrupt row or a future app version's state) maps to FAILED:
+         * FAILED is terminal, never sendable and never acknowledgeable, so an
+         * unrecognised row can never be silently treated as queued/sent. Callers
+         * in the data layer additionally count/log the unknown raw value.
+         */
+        fun fromStoredText(raw: String): NearbyState =
+            entries.firstOrNull { it.name == raw } ?: FAILED
+
+        /** True when [raw] is not a known state name (see [fromStoredText]). */
+        fun isKnownStoredText(raw: String): Boolean = entries.any { it.name == raw }
+    }
+}
+
+/**
+ * Pure lifecycle transitions for nearby messages (Stage 6 factorisation).
+ * Shared verbatim by the in-memory [NearbyMessageStore] (JVM-tested) and the
+ * durable Room store in data/local, so both enforce identical ack/expiry rules.
+ * Each function returns the message in its next state, or null when the
+ * transition is not legal from the current state (no-op).
+ */
+object NearbyTransitions {
+    /** DRAFTED -> QUEUED; already-expired at [nowEpochMs] -> EXPIRED. Null only via validation (caller checks). */
+    fun queuedOrExpired(message: NearbyMessage, nowEpochMs: Long): NearbyMessage =
+        if (message.isExpiredAt(nowEpochMs)) message.copy(state = NearbyState.EXPIRED)
+        else message.copy(state = NearbyState.QUEUED)
+
+    /** Incoming message as stored: expired draft becomes EXPIRED, otherwise unchanged. */
+    fun incomingStored(message: NearbyMessage, nowEpochMs: Long): NearbyMessage =
+        if (message.isExpiredAt(nowEpochMs)) message.copy(state = NearbyState.EXPIRED) else message
+
+    /** QUEUED -> SENT only. */
+    fun markSent(current: NearbyMessage): NearbyMessage? =
+        if (current.state == NearbyState.QUEUED) current.copy(state = NearbyState.SENT) else null
+
+    /** QUEUED/SENT -> FAILED only. */
+    fun markFailed(current: NearbyMessage): NearbyMessage? =
+        if (current.state == NearbyState.QUEUED || current.state == NearbyState.SENT)
+            current.copy(state = NearbyState.FAILED) else null
+
+    /** QUEUED/SENT -> ACKNOWLEDGED only. */
+    fun acknowledge(current: NearbyMessage): NearbyMessage? =
+        if (current.state == NearbyState.QUEUED || current.state == NearbyState.SENT)
+            current.copy(state = NearbyState.ACKNOWLEDGED) else null
+
+    /** DRAFTED/QUEUED/SENT past expiry -> EXPIRED; terminal states untouched. */
+    fun expirySweep(current: NearbyMessage, nowEpochMs: Long): NearbyMessage? {
+        val expirable = current.state == NearbyState.DRAFTED ||
+            current.state == NearbyState.QUEUED || current.state == NearbyState.SENT
+        return if (expirable && current.isExpiredAt(nowEpochMs))
+            current.copy(state = NearbyState.EXPIRED) else null
+    }
 }
 
 /** One nearby message. Location fields are null unless the user explicitly opted to include a fix. */
@@ -92,9 +147,9 @@ class UnavailableNearbyProvider : NearbyProvider {
 /**
  * Pure in-memory store-forward logic for nearby messages (ROADMAP Phase 8).
  *
- * This stage is deliberately in-memory only (wired in AppContainer): a durable
- * Room entity would bump the schema to v2, which is deferred to Stage 6 as a
- * migration candidate. Rules enforced here:
+ * Stage 6: production wiring uses the durable Room store (data/local), which
+ * reuses the same [NearbyTransitions] rules; this in-memory store remains the
+ * JVM-tested reference implementation. Rules enforced here:
  *  - validation: expiry must be strictly after creation ([NearbyMessage.validationError]);
  *  - dedup: a second message with an already-known id is ignored and counted;
  *  - queue: only DRAFTED -> QUEUED (an already-expired draft becomes EXPIRED instead of queued);
@@ -125,15 +180,10 @@ class NearbyMessageStore {
     fun queue(message: NearbyMessage, nowEpochMs: Long): AppResult<NearbyMessage> {
         message.validationError()?.let { return AppResult.Failure(DomainError.ValidationDenied) }
         if (byId.containsKey(message.id)) return AppResult.Failure(DomainError.ValidationDenied)
-        return if (message.isExpiredAt(nowEpochMs)) {
-            val expired = message.copy(state = NearbyState.EXPIRED)
-            byId[message.id] = expired
-            AppResult.Failure(DomainError.ValidationDenied)
-        } else {
-            val queued = message.copy(state = NearbyState.QUEUED)
-            byId[message.id] = queued
-            AppResult.Success(queued)
-        }
+        val stored = NearbyTransitions.queuedOrExpired(message, nowEpochMs)
+        byId[message.id] = stored
+        return if (stored.state == NearbyState.EXPIRED) AppResult.Failure(DomainError.ValidationDenied)
+        else AppResult.Success(stored)
     }
 
     /** Store an incoming message. Returns false (and counts the duplicate) when the id is already known. */
@@ -143,24 +193,23 @@ class NearbyMessageStore {
             return false
         }
         if (message.validationError() != null) return false
-        val stored = if (message.isExpiredAt(nowEpochMs)) message.copy(state = NearbyState.EXPIRED) else message
-        byId[message.id] = stored
+        byId[message.id] = NearbyTransitions.incomingStored(message, nowEpochMs)
         return true
     }
 
     /** Advance QUEUED/SENT -> SENT only. Any other state (or unknown id) is ignored. */
     fun markSent(id: String): Boolean {
         val current = byId[id] ?: return false
-        if (current.state != NearbyState.QUEUED) return false
-        byId[id] = current.copy(state = NearbyState.SENT)
+        val next = NearbyTransitions.markSent(current) ?: return false
+        byId[id] = next
         return true
     }
 
     /** Advance QUEUED/SENT -> FAILED only. */
     fun markFailed(id: String): Boolean {
         val current = byId[id] ?: return false
-        if (current.state != NearbyState.QUEUED && current.state != NearbyState.SENT) return false
-        byId[id] = current.copy(state = NearbyState.FAILED)
+        val next = NearbyTransitions.markFailed(current) ?: return false
+        byId[id] = next
         return true
     }
 
@@ -175,8 +224,8 @@ class NearbyMessageStore {
             unknownAckCount++
             return false
         }
-        if (current.state != NearbyState.QUEUED && current.state != NearbyState.SENT) return false
-        byId[id] = current.copy(state = NearbyState.ACKNOWLEDGED)
+        val next = NearbyTransitions.acknowledge(current) ?: return false
+        byId[id] = next
         return true
     }
 
@@ -184,10 +233,8 @@ class NearbyMessageStore {
     fun expireSweep(nowEpochMs: Long): Int {
         var changed = 0
         for ((id, message) in byId.entries.toList()) {
-            val expirable = message.state == NearbyState.DRAFTED ||
-                message.state == NearbyState.QUEUED || message.state == NearbyState.SENT
-            if (expirable && message.isExpiredAt(nowEpochMs)) {
-                byId[id] = message.copy(state = NearbyState.EXPIRED)
+            NearbyTransitions.expirySweep(message, nowEpochMs)?.let { next ->
+                byId[id] = next
                 changed++
             }
         }

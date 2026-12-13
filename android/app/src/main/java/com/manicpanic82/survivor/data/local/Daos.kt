@@ -16,6 +16,8 @@ interface SituationDao {
     @Query("SELECT * FROM situations WHERE state = 'ACTIVE' ORDER BY startedAt DESC LIMIT 1")
     suspend fun active(): SituationEntity?
     @Query("SELECT * FROM situations ORDER BY startedAt DESC") fun allFlow(): Flow<List<SituationEntity>>
+    // Backup export (Stage 6): deterministic creation order.
+    @Query("SELECT * FROM situations ORDER BY startedAt ASC, id ASC") suspend fun all(): List<SituationEntity>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(e: SituationEntity)
     @Update suspend fun update(e: SituationEntity)
 }
@@ -27,6 +29,7 @@ interface SituationTaskDao {
     @Query("SELECT * FROM situation_tasks WHERE situationId = :sid ORDER BY createdAt ASC")
     suspend fun bySituation(sid: String): List<SituationTaskEntity>
     @Query("SELECT * FROM situation_tasks WHERE id = :id") suspend fun byId(id: String): SituationTaskEntity?
+    @Query("SELECT * FROM situation_tasks ORDER BY createdAt ASC, id ASC") suspend fun all(): List<SituationTaskEntity>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(e: SituationTaskEntity)
 }
 
@@ -36,6 +39,8 @@ interface MessageDao {
     fun bySessionFlow(sid: String): Flow<List<MessageEntity>>
     @Query("SELECT * FROM messages WHERE sessionId = :sid ORDER BY createdAt ASC, id ASC")
     suspend fun bySession(sid: String): List<MessageEntity>
+    @Query("SELECT * FROM messages ORDER BY createdAt ASC, id ASC") suspend fun allMessages(): List<MessageEntity>
+    @Query("SELECT * FROM sessions ORDER BY createdAt ASC, id ASC") suspend fun allSessions(): List<SessionEntity>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(e: MessageEntity)
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun ensureSession(e: SessionEntity)
 }
@@ -102,6 +107,7 @@ interface PreparednessDao {
     @Query("SELECT * FROM preparedness_items WHERE listKind = :kind ORDER BY createdAt ASC")
     fun byKindFlow(kind: String): Flow<List<PreparednessItemEntity>>
 
+    @Query("SELECT * FROM preparedness_items ORDER BY createdAt ASC, id ASC") suspend fun all(): List<PreparednessItemEntity>
     @Query("SELECT * FROM preparedness_items ORDER BY createdAt ASC") fun allFlow(): Flow<List<PreparednessItemEntity>>
     @Query("SELECT * FROM preparedness_items WHERE id = :id") suspend fun byId(id: String): PreparednessItemEntity?
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(e: PreparednessItemEntity)
@@ -110,10 +116,27 @@ interface PreparednessDao {
 
 @Dao
 interface EmergencyContactDao {
+    @Query("SELECT * FROM emergency_contacts ORDER BY createdAt ASC, id ASC") suspend fun all(): List<EmergencyContactEntity>
     @Query("SELECT * FROM emergency_contacts ORDER BY createdAt ASC") fun allFlow(): Flow<List<EmergencyContactEntity>>
     @Query("SELECT * FROM emergency_contacts WHERE id = :id") suspend fun byId(id: String): EmergencyContactEntity?
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(e: EmergencyContactEntity)
     @Delete suspend fun delete(e: EmergencyContactEntity)
+}
+
+@Dao
+interface NearbyMessageDao {
+    /** Insert-if-absent: returns -1 when the id already exists (dedup-by-id, never overwrites). */
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertIgnore(e: NearbyMessagesEntity): Long
+    @Query("SELECT * FROM nearby_messages WHERE id = :id") suspend fun byId(id: String): NearbyMessagesEntity?
+    @Query("SELECT * FROM nearby_messages WHERE state = :state ORDER BY createdAt ASC") suspend fun byStateOrderByCreated(state: String): List<NearbyMessagesEntity>
+    @Query("SELECT * FROM nearby_messages ORDER BY createdAt ASC, id ASC") suspend fun allOrderByCreated(): List<NearbyMessagesEntity>
+    @Query("UPDATE nearby_messages SET state = :state, updatedAt = :nowEpochMs WHERE id = :id") suspend fun updateState(id: String, state: String, nowEpochMs: Long): Int
+    /**
+     * Cleanup of already-terminal expired rows strictly older than [cutoffEpochMs].
+     * Does NOT delete live QUEUED/SENT rows: expiry of live rows is the sweep's job
+     * (state -> EXPIRED), matching the in-memory store semantics.
+     */
+    @Query("DELETE FROM nearby_messages WHERE state = 'EXPIRED' AND expiresAt < :cutoffEpochMs") suspend fun deleteExpiredOlderThan(cutoffEpochMs: Long): Int
 }
 
 @Dao

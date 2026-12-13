@@ -1,4 +1,4 @@
-# Technical spikes (plan §8) — status after Stage 5 (2026-12-13)
+# Technical spikes (plan §8) - status after Stage 6 (2026-12-13); see the final matrix at the end
 
 Spikes are evaluate-only and off the critical path: no provider is selected until its kill gates
 pass on representative hardware (ROADMAP §§5/10/11, plan §8). Common kill gates: needs network for
@@ -140,3 +140,15 @@ Gates still open before any transport can be adopted (plan §8 S4):
 
 Kill/degrade outcome (current state): protocol + honest queue only; the radio
 transport stays deferred pending device pairing tests. See ROADMAP Phase 8.
+
+## Final spike matrix (end of Stage 6, 2026-12-13)
+
+| Spike | Status after Stage 6 | What shipped instead | Unblock needs (external) |
+|---|---|---|---|
+| S1 Local LLM runtime | **Deferred** (no device) | Provider-neutral port + deterministic/no-model providers | Named API-29 reference devices (D9), load/latency/RAM/thermal measurements, runtime+weights licence |
+| S2 Offline maps + routing | **Deferred** (no provider selected) | Bearing-only fallback, always labelled straight-line | Offline redistribution licence for tile/graph data, per-region pack sizes, on-device offline render/route proof |
+| S3 Speech STT/TTS engine | **Deferred** (local engine unselected) | Platform adapters with honest availability; typing unaffected | On-device offline accuracy/latency/battery on named devices, pack licence/size |
+| S4 Nearby radio transport | **Deferred** (no transport, no BT permissions) | Message protocol + durable Room v2 queue; Unavailable provider; BT presence probe only | Real-device pairing/consent across manufacturers, range/battery measurement, permission design, message authentication |
+| S5 Room FTS5 search | **Deferred** (no schema change for FTS) | Keyword scoring over fetched rows (region/severity pre-filter) | API-29 device latency/index-cost measurements vs pack size; then a v3 migration decision |
+
+Cross-cutting unblockers: representative reference devices and budgets (D9), content/map/model licences (D10), pack signing-key custody (D6b) and the release signing keystore. Room v2 in Stage 6 was for the durable nearby queue only - it does not pre-empt the S5 FTS decision.

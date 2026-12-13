@@ -6,7 +6,9 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 
 // Room v1 (ADR-0002, plan §4): TEXT UUID PKs app-generated, epoch-millis UTC, enums TEXT, explicit FK onDelete.
-// No destructive fallback anywhere. Future: explicit Migration(1,2) when schema v2 is designed (no fake migration now).
+// No destructive fallback anywhere.
+// Room v2 (Stage 6): adds nearby_messages (durable store-forward queue). Migration(1,2) in SurvivorDatabase.kt
+// creates exactly this table; schemas/2.json is the generated source of truth for its CREATE TABLE.
 
 @Entity(tableName = "situations")
 data class SituationEntity(
@@ -210,5 +212,26 @@ data class AppStateEntity(
     val disasterManualActive: Boolean = false,
     val disasterType: String? = null,
     val disasterSinceText: String? = null,
+    val updatedAt: Long,
+)
+
+/**
+ * Durable nearby store-forward queue (Stage 6, Room v2). Mirrors domain NearbyMessage:
+ * kind/state are enum names stored as TEXT, coordinates nullable REAL (present only when
+ * the user explicitly included a fix), createdAt/expiresAt/updatedAt epoch-millis UTC.
+ * No FK: queued messages outlive any single situation/session by design.
+ */
+@Entity(tableName = "nearby_messages")
+data class NearbyMessagesEntity(
+    @PrimaryKey val id: String,
+    val kind: String,
+    val bodyText: String,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val accuracyM: Float? = null,
+    val createdAt: Long,
+    val expiresAt: Long,
+    val senderLabel: String,
+    val state: String,
     val updatedAt: Long,
 )

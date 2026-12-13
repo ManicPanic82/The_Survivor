@@ -8,9 +8,20 @@ An offline-first Resident Emergency Intelligence system for Android.
 
 ## Status
 
-**Greenfield.** This repository is a new native-Android rebuild at HEAD `d7ee83f` (ROADMAP only at clone time). No shipped capability exists yet, and nothing in this repository should be described as a working emergency, medical, navigation or communications service. Features are built incrementally against the offline-first contract in [ROADMAP.md §4](ROADMAP.md#4-non-negotiable-offline-first-contract) and are only claimed when their release gate has passed on physical devices.
+A native-Android rebuild (committed through Stage 5 at `3768593`; Stage 6 hardening is in the working tree, uncommitted). Nothing here is a shipped or validated emergency, medical, navigation or communications service, and nothing should be relied on in a real emergency. Features are built incrementally against the offline-first contract in [ROADMAP.md §4](ROADMAP.md#4-non-negotiable-offline-first-contract); release gates still require physical-device validation, expert content review and licences (see [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) and [docs/SPIKES.md](docs/SPIKES.md)).
 
-The Survivor does not replace emergency services, clinicians, trained rescuers or professional navigation judgement, and does not guarantee connectivity.
+> **Disclaimer — read before relying on anything in this repository:** shipped guidance is **SAMPLE content: project-authored, unreviewed by qualified experts, and not approved medical/first-aid advice**. This build has **not been validated on any physical device or emulator** (JVM unit tests, lint and builds only; the instrumented migration test is compile-verified, not run). It is **not for real emergency reliance**. The Survivor does not replace emergency services (999/112), clinicians, trained rescuers or professional navigation judgement, and does not guarantee connectivity, location accuracy or message delivery.
+
+### What exists now (Stage 6 tree)
+
+- App shell (Home/Emergency/Field/Conversation/Disaster/Preparedness/Settings) with persistent Emergency call bar (ACTION_DIAL, never places calls).
+- Room persistence (schema v2) + DataStore settings: situations, tasks, conversations, waypoints, contacts, preparedness; explicit `Migration(1,2)`, no destructive fallback.
+- Deterministic guidance + SAMPLE knowledge pack (keyword search over stored rows; FTS deferred, spike S5); resident-intelligence ports with deterministic fallback (real model deferred, spike S1).
+- Readiness self-test and power profiles; Field GPS/compass with straight-line bearing only (maps/routing provider deferred, spike S2).
+- Preparedness checklists/inventory, training lessons, opt-in daily reminders, emergency contacts.
+- CameraX local photo capture (stored on-device, never uploaded); platform speech adapters with honest availability (local speech engine deferred, spike S3).
+- Nearby message protocol with a **durable** on-device queue (Room v2) — prototype only: no radio transport, nothing is sent anywhere (spike S4).
+- Offline backup export/import (JSON file in `filesDir/exports`, share via OS, SAF import with fresh ids), startup database integrity check, minified unsigned release build configuration.
 
 ## Build
 

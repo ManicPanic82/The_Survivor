@@ -48,5 +48,14 @@ jobs:
           fi
           echo "OK: no CALL_PHONE permission declared"
 
+      # Full offline-architecture rules (Stage 6): manifest permission allowlist,
+      # no CALL_PHONE/Bluetooth permissions, no HTTP stacks in ui/domain or outside
+      # data/resources. Runs BEFORE the Gradle step. pwsh is preinstalled on
+      # ubuntu-latest runners; the same script runs locally on Windows.
+      - name: Offline-architecture check (pwsh)
+        working-directory: ${{ github.workspace }}
+        shell: pwsh
+        run: ./tools/check-offline-architecture.ps1
+
       - name: Build, unit test, lint
         run: ./gradlew clean assembleDebug testDebugUnitTest lintDebug

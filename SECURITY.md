@@ -19,6 +19,10 @@ Operational logging, if it ever leaves the device, is content-free by design: op
 
 Downloadable packs (models, knowledge, maps) are staged, checksum-verified and only then atomically activated; a corrupt or incompatible pack is quarantined and never served. Pack signing strategy is tracked in ADR-0004 (signing-key custody currently **OPEN**, decision D6b): until signing closes, packs carry `signatureStatus=UNVERIFIED` and verification rests on SHA-256 checksums plus version/compatibility manifests.
 
+## Backup files and integrity check (Stage 6)
+
+A backup export is **plain JSON containing sensitive user records** — situations, conversation messages, emergency contacts and waypoint coordinates (location snapshots, photos and queued nearby messages are excluded by construction). Treat exported files like the records themselves: sharing or copying them out of the app is a disclosure decision, and imports should only come from files you produced or trust. At startup the app runs an asynchronous SQLite `PRAGMA quick_check`; a corrupt result only banners on Home advising an immediate backup export — it never blocks emergency calling or any emergency path, and an inconclusive check is shown as unknown, not healthy.
+
 ## Reporting a vulnerability
 
 Report privately — do not open a public issue for security problems:

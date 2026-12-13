@@ -1,12 +1,27 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.kotlin.serialization)
 }
 
+// Release signing (owner-action-required): if keystore.properties exists in the
+// android/ root dir (rootProject), use it; otherwise the release build is UNSIGNED.
+// keystore.properties and *.keystore/*.jks must never be committed (CI secrets guard).
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val releaseKeystoreProps = Properties().apply {
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use { load(it) }
+    }
+}
+val hasReleaseSigning = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+    .all { !releaseKeystoreProps.getProperty(it).isNullOrBlank() }
+
 ksp {
-    // Room v1 schema export (ADR-0002): schema JSON committed under app/schemas.
+    // Room schema export (ADR-0002): schema JSON committed under app/schemas (1.json, 2.json).
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
@@ -24,13 +39,29 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("release") {
+            if (hasReleaseSigning) {
+                val storePath = releaseKeystoreProps.getProperty("storeFile")
+                val store = file(storePath)
+                storeFile = if (store.isAbsolute) store else rootProject.file(storePath)
+                storePassword = releaseKeystoreProps.getProperty("storePassword")
+                keyAlias = releaseKeystoreProps.getProperty("keyAlias")
+                keyPassword = releaseKeystoreProps.getProperty("keyPassword")
+            }
+            // else: unsigned release (assembleRelease produces app-release-unsigned.apk)
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else null
         }
     }
 
@@ -82,7 +113,14 @@ dependencies {
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
+    implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+
+    // Instrumented tests (compile-only in Stage 6: no device/emulator available).
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.room.testing)
 }

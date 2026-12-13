@@ -4,6 +4,24 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
+/**
+ * v1 -> v2 (Stage 6): adds the durable nearby store-forward table. The CREATE TABLE
+ * below must match the generated createSql for nearby_messages in schemas/2.json
+ * exactly (verified against the exported schema after the build).
+ */
+val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `nearby_messages` (`id` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+                "`bodyText` TEXT NOT NULL, `latitude` REAL, `longitude` REAL, `accuracyM` REAL, " +
+                "`createdAt` INTEGER NOT NULL, `expiresAt` INTEGER NOT NULL, `senderLabel` TEXT NOT NULL, " +
+                "`state` TEXT NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))"
+        )
+    }
+}
 
 @Database(
     entities = [
@@ -11,8 +29,9 @@ import androidx.room.RoomDatabase
         KnowledgePackEntity::class, KnowledgeEntryEntity::class, ResourcePackEntity::class,
         WaypointEntity::class, LocationSnapshotEntity::class, EmergencyContactEntity::class,
         PreparednessItemEntity::class, SyncQueueEntity::class, ReadinessCheckEntity::class, AppStateEntity::class,
+        NearbyMessagesEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class SurvivorDatabase : RoomDatabase() {
@@ -28,10 +47,13 @@ abstract class SurvivorDatabase : RoomDatabase() {
     abstract fun knowledgeEntryDao(): KnowledgeEntryDao
     abstract fun preparednessDao(): PreparednessDao
     abstract fun emergencyContactDao(): EmergencyContactDao
+    abstract fun nearbyMessageDao(): NearbyMessageDao
 
     companion object {
-        // v1 only. Next schema change MUST add an explicit Migration(1, 2) here — no destructive fallback.
+        // Explicit migrations only — NO destructive fallback anywhere (ADR-0002).
         fun provide(context: Context): SurvivorDatabase =
-            Room.databaseBuilder(context.applicationContext, SurvivorDatabase::class.java, "survivor.db").build()
+            Room.databaseBuilder(context.applicationContext, SurvivorDatabase::class.java, "survivor.db")
+                .addMigrations(MIGRATION_1_2)
+                .build()
     }
 }
