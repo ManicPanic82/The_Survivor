@@ -57,5 +57,12 @@ jobs:
         shell: pwsh
         run: ./tools/check-offline-architecture.ps1
 
+      - name: Install Android SDK platform 36
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-36 build-tools;36.0.0
+
       - name: Build, unit test, lint
-        run: ./gradlew clean assembleDebug testDebugUnitTest lintDebug
+        run: |
+          chmod +x ./gradlew
+          ./gradlew clean assembleDebug testDebugUnitTest lintDebug
