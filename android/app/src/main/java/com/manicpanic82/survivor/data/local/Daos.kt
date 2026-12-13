@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Delete
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -94,6 +95,25 @@ interface KnowledgeEntryDao {
     @Query("SELECT * FROM knowledge_entries WHERE entryId = :entryId AND packVersion = :version LIMIT 1")
     suspend fun byIdVersion(entryId: String, version: String): KnowledgeEntryEntity?
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(e: KnowledgeEntryEntity)
+}
+
+@Dao
+interface PreparednessDao {
+    @Query("SELECT * FROM preparedness_items WHERE listKind = :kind ORDER BY createdAt ASC")
+    fun byKindFlow(kind: String): Flow<List<PreparednessItemEntity>>
+
+    @Query("SELECT * FROM preparedness_items ORDER BY createdAt ASC") fun allFlow(): Flow<List<PreparednessItemEntity>>
+    @Query("SELECT * FROM preparedness_items WHERE id = :id") suspend fun byId(id: String): PreparednessItemEntity?
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(e: PreparednessItemEntity)
+    @Delete suspend fun delete(e: PreparednessItemEntity)
+}
+
+@Dao
+interface EmergencyContactDao {
+    @Query("SELECT * FROM emergency_contacts ORDER BY createdAt ASC") fun allFlow(): Flow<List<EmergencyContactEntity>>
+    @Query("SELECT * FROM emergency_contacts WHERE id = :id") suspend fun byId(id: String): EmergencyContactEntity?
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(e: EmergencyContactEntity)
+    @Delete suspend fun delete(e: EmergencyContactEntity)
 }
 
 @Dao

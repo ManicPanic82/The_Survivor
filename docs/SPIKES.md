@@ -1,4 +1,4 @@
-# Technical spikes (plan §8) — status after Stage 3 (2026-12-13)
+# Technical spikes (plan §8) — status after Stage 4 (2026-12-13)
 
 Spikes are evaluate-only and off the critical path: no provider is selected until its kill gates
 pass on representative hardware (ROADMAP §§5/10/11, plan §8). Common kill gates: needs network for
@@ -35,11 +35,34 @@ storage overhead on low-end flash) before it can be adopted as a v2 migration; s
 in `KnowledgeRepositoryImpl`. v1 also packs contraindications/keywords into `warningsJson` (no such
 columns yet) — a v2 schema should promote them to real columns alongside any FTS decision.
 
-## S2 — Offline maps + routing: DEFERRED
+## S2 — Offline maps + routing: DEFERRED (no provider selected; bearing-only fallback shipped)
 
-One-line pointer: provider/licence/size evaluation per plan §8 S2; until it passes, Field shows
-honest capability state and manual waypoints only, and the planner proposes no route task without a
-map pack (manual waypoint/bearing fallback only with a real GPS fix). See ROADMAP Phase 6.
+Stage 4 (2026-12-13) ships the frozen ports with honest no-provider implementations — **no map
+provider, tile/graph SDK, routing engine or licence has been selected**:
+
+- `domain/navigation/NavigationPorts.kt`: `MapDataProvider` (separate from `RoutingEngine`, ADR-0005),
+  `RegionId`, `MapCoverageState` (`Installed`/`NotInstalled`/`Corrupt`), `RouteRequest`/`RoutePlan`.
+- Production config is `NoMapDataProvider` (`NotInstalled` for every region) +
+  `BearingOnlyRoutingEngine`, which refuses with `OfflineUnavailable` unless the caller explicitly
+  requests the bearing fallback, and then computes **only** a straight-line bearing/distance via the
+  pure `GeoMath` (haversine/initial-bearing/cardinal/destination), labelled exactly
+  "Straight-line bearing — not a route". It never fabricates drivable route geometry, and the
+  planner still proposes no route task without a map pack.
+- Field now shows that fallback honestly: waypoint rows show bearing+distance only when a fix and
+  waypoint coordinates exist; tapping a waypoint shows the bearing-only card with fix accuracy/age;
+  save-current-location waypoints store GPS coordinates.
+
+Gates still open before any provider can be adopted (plan §8 S2, ROADMAP Phase 6):
+
+- [ ] Licence: offline redistribution/bundling and per-pack data licence for candidate tile/graph data (D8/D10)
+- [ ] Size/storage: per-region pack size vs the storage budget on a named low-end API-29 device (D9/D6)
+- [ ] Device: offline rendering + local routing proven on representative hardware with networks disabled (no device this stage)
+- [ ] Coverage/freshness: region packs with explicit coverage, version, freshness and corrupt-pack rejection
+- [ ] Routing profile: walking profile, elevation/effort only where data supports it; never "guaranteed safe"
+- [ ] Maintenance: upstream health, update cadence, and an API-29 path without a hard Play-services dependency
+
+Kill/degrade outcome (current state): no provider passes yet, so the app stays bearing-only. See
+ROADMAP Phase 6.
 
 ## S3 — Speech STT/TTS: DEFERRED
 

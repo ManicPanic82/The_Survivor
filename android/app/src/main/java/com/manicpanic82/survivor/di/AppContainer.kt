@@ -12,9 +12,17 @@ import com.manicpanic82.survivor.data.local.SituationRepositoryImpl
 import com.manicpanic82.survivor.data.local.SurvivorDatabase
 import com.manicpanic82.survivor.data.local.SyncQueueRepositoryImpl
 import com.manicpanic82.survivor.data.local.WaypointRepositoryImpl
+import com.manicpanic82.survivor.data.local.DataStoreWeatherCache
+import com.manicpanic82.survivor.data.local.EmergencyContactRepositoryImpl
+import com.manicpanic82.survivor.data.local.PreparednessRepositoryImpl
 import com.manicpanic82.survivor.data.platform.CapabilityServiceImpl
+import com.manicpanic82.survivor.data.platform.CompassProviderImpl
 import com.manicpanic82.survivor.data.platform.ConnectivityMonitorImpl
 import com.manicpanic82.survivor.data.platform.LocationProviderImpl
+import com.manicpanic82.survivor.data.platform.PowerProfileImpl
+import com.manicpanic82.survivor.domain.environment.CachedOnlyWeatherProvider
+import com.manicpanic82.survivor.domain.navigation.BearingOnlyRoutingEngine
+import com.manicpanic82.survivor.domain.navigation.NoMapDataProvider
 import com.manicpanic82.survivor.data.resources.HttpPackDownloader
 import com.manicpanic82.survivor.data.resources.PackDownloader
 import com.manicpanic82.survivor.data.resources.PackInstaller
@@ -47,6 +55,15 @@ class AppContainer(context: Context) {
     val syncQueueRepository = SyncQueueRepositoryImpl(database)
     val connectivityMonitor = ConnectivityMonitorImpl(appContext)
     val locationProvider = LocationProviderImpl(appContext)
+    // Stage 4 (Phases 6/7/12): no map/routing provider selected (spike S2 deferred) — bearing-only fallback.
+    val mapDataProvider = NoMapDataProvider()
+    val routingEngine = BearingOnlyRoutingEngine(mapDataProvider)
+    val compassProvider = CompassProviderImpl(appContext)
+    val powerProfile = PowerProfileImpl(appContext)
+    val preparednessRepository = PreparednessRepositoryImpl(database)
+    val emergencyContactRepository = EmergencyContactRepositoryImpl(database)
+    val weatherCache = DataStoreWeatherCache(appContext)
+    val weatherProvider = CachedOnlyWeatherProvider(weatherCache)
     val knowledgeRepository = RoomKnowledgeRepositoryImpl(database)
     val provenanceRecorder = InMemoryProvenanceRecorder()
     var capabilityServiceRef: CapabilityServiceImpl? = null

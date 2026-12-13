@@ -91,8 +91,21 @@ import com.manicpanic82.survivor.domain.safety.EmergencySessionMachine
 import com.manicpanic82.survivor.domain.safety.QuestionId
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.toList
+import com.manicpanic82.survivor.domain.LocationFix
+import com.manicpanic82.survivor.domain.PowerActions
+import com.manicpanic82.survivor.domain.PowerLevel
+import com.manicpanic82.survivor.domain.PowerPolicy
+import com.manicpanic82.survivor.domain.PowerSnapshot
 import com.manicpanic82.survivor.domain.ReadinessCalculator
 import com.manicpanic82.survivor.domain.ReadinessStatus
+import com.manicpanic82.survivor.domain.environment.DaylightCalculator
+import com.manicpanic82.survivor.domain.environment.DaylightResult
+import com.manicpanic82.survivor.domain.environment.EnvironmentContextBuilder
+import com.manicpanic82.survivor.domain.navigation.CompassAccuracy
+import com.manicpanic82.survivor.domain.navigation.CompassReading
+import com.manicpanic82.survivor.domain.navigation.GeoMath
+import com.manicpanic82.survivor.domain.navigation.RoutePlan
+import com.manicpanic82.survivor.domain.navigation.RouteRequest
 import com.manicpanic82.survivor.domain.SafetyContext
 import com.manicpanic82.survivor.domain.SafetyDecision
 import com.manicpanic82.survivor.domain.SafetySupervisor
@@ -109,7 +122,7 @@ import java.util.UUID
  * and deep-link needs arrive.
  */
 private enum class Destination {
-    HOME, EMERGENCY, FIELD, CONVERSATION, SETTINGS, DISASTER
+    HOME, EMERGENCY, FIELD, CONVERSATION, SETTINGS, DISASTER, PREPAREDNESS
 }
 
 private const val DEFAULT_SESSION_ID = "default-session"
@@ -136,6 +149,21 @@ private fun SurvivorAppContent(container: AppContainer) {
     val waypoints by container.waypointRepository.waypoints.collectAsState(initial = emptyList())
     val messages by container.messageRepository.messages(DEFAULT_SESSION_ID).collectAsState(initial = emptyList())
     val readinessChecks by container.readinessRepository.checks().collectAsState(initial = emptyList())
+    val powerSnapshot by container.powerProfile.snapshot.collectAsState()
+    val preparedItems by container.preparednessRepository.allItems().collectAsState(initial = emptyList())
+    val emergencyContacts by container.emergencyContactRepository.contacts().collectAsState(initial = emptyList())
+    val connectivityState by container.connectivityMonitor.state.collectAsState()
+    var latestSnapshot by remember { mutableStateOf<LocationSnapshotRecord?>(null) }
+    var cachedWeatherText by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(destination) {
+        latestSnapshot = runCatching { container.locationSnapshotRepository.latest() }.getOrNull()
+        // Weather: cached-only provider — stale/unavailable is labelled, never shown as live.
+        val w = container.weatherProvider.current("UK") as? AppResult.Success
+        cachedWeatherText = w?.data?.let { weather ->
+            if (weather.isStale) "Cached weather (stale): ${weather.description} — not live"
+            else "Cached weather: ${weather.description} — not live (offline)"
+        }
+    }
     val samplePack by container.packRepository.packState(AppContainer.SAMPLE_PACK_ID, AppContainer.SAMPLE_PACK_VERSION)
         .collectAsState(initial = null)
     var packsSizeBytes by remember { mutableStateOf(0L) }
@@ -161,6 +189,8 @@ private fun SurvivorAppContent(container: AppContainer) {
                 when (destination) {
                     Destination.HOME -> HomeScreen(
                         snapshot = snapshot, container = container, activeSituation = activeSituation,
+                        powerSnapshot = powerSnapshot, latestSnapshot = latestSnapshot,
+                        connectivityState = connectivityState, cachedWeatherText = cachedWeatherText,
                         onNavigate = { destination = it },
                         onEmergencyCategory = { cat -> selectedEmergencyCategory = cat; destination = Destination.EMERGENCY },
                     )
@@ -187,15 +217,12 @@ private fun SurvivorAppContent(container: AppContainer) {
                     )
                     Destination.FIELD -> FieldScreen(
                         snapshot = snapshot, waypoints = waypoints, container = container,
-                        onAddWaypoint = { name ->
-                            scope.launch {
-                                val now = System.currentTimeMillis()
-                                container.waypointRepository.add(StoredWaypoint(
-                                    id = UUID.randomUUID().toString(), name = name, createdAt = now, updatedAt = now,
-                                    source = WaypointSource.MANUAL))
-                            }
+                        latestSnapshot = latestSnapshot,
+                        onAddWaypoint = { waypoint ->
+                            scope.launch { container.waypointRepository.add(waypoint) }
                         },
                     )
+                    Destination.PREPAREDNESS -> PreparednessScreen(container = container)
                     Destination.CONVERSATION -> ConversationScreen(
                         messages = messages, container = container,
                         onOpenEmergency = { destination = Destination.EMERGENCY },
@@ -214,12 +241,13 @@ private fun SurvivorAppContent(container: AppContainer) {
                     })
                     Destination.SETTINGS -> SettingsScreen(
                         snapshot = snapshot, samplePack = samplePack, packsSizeBytes = packsSizeBytes,
-                        settings = settings,
+                        settings = settings, powerSnapshot = powerSnapshot,
                         onVerifySamplePack = { scope.launch { container.installBundledSamplePack(); packsSizeBytes = container.packsDirSizeBytes() } },
                         onThemeDark = { dark -> scope.launch { container.settingsRepository.setThemeDark(dark) } },
                     )
                     Destination.DISASTER -> DisasterStatusScreen(
-                        disaster = settings.disaster,
+                        disaster = settings.disaster, snapshot = snapshot, powerSnapshot = powerSnapshot,
+                        preparedCount = preparedItems.size, contactsCount = emergencyContacts.size,
                         onSet = { profile -> scope.launch { container.settingsRepository.setDisaster(profile) } },
                         onClear = { scope.launch { container.settingsRepository.setDisaster(DisasterProfileSettings()) } },
                     )
@@ -347,6 +375,10 @@ private fun HomeScreen(
     snapshot: CapabilitySnapshot,
     container: AppContainer,
     activeSituation: Situation? = null,
+    powerSnapshot: PowerSnapshot = PowerSnapshot(),
+    latestSnapshot: LocationSnapshotRecord? = null,
+    connectivityState: com.manicpanic82.survivor.domain.ConnectivityState = com.manicpanic82.survivor.domain.ConnectivityState.UNKNOWN,
+    cachedWeatherText: String? = null,
     onNavigate: (Destination) -> Unit,
     onEmergencyCategory: (String) -> Unit
 ) {
@@ -361,6 +393,68 @@ private fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Offline readiness", style = MaterialTheme.typography.titleLarge)
+
+        // Phase 7 power banner: copy is derived only from PowerPolicy actions, never over-claimed.
+        if (powerSnapshot.profile != PowerLevel.NORMAL) {
+            val actions = PowerPolicy.actionsFor(powerSnapshot.profile)
+            val shed = PowerPolicy.shedDescriptions(powerSnapshot.profile)
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "Low battery — ${powerSnapshot.profile.name}: " +
+                            "${powerSnapshot.levelPercent?.let { "$it%" } ?: "level unknown"}" +
+                            if (powerSnapshot.powerSaveMode) " · battery saver on" else "",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    if (shed.isNotEmpty()) {
+                        Text(
+                            shed.joinToString(", ").replaceFirstChar { it.titlecase() } +
+                                " (sync deferred: ${actions.deferSync}, downloads deferred: ${actions.deferPacks}, " +
+                                "model enhancement off: ${actions.shedModelEnhancement}).",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Phase 12 environment: calculated daylight + honest cached/unavailable weather.
+        run {
+            val now = System.currentTimeMillis()
+            val lastFix = latestSnapshot?.let { snap ->
+                LocationFix(snap.latitude, snap.longitude, snap.accuracyM, (now - snap.capturedAt).coerceAtLeast(0L),
+                    snap.provider, snap.isMock, snap.quality, snap.capturedAt)
+            }
+            val daylight = lastFix?.let { fix ->
+                DaylightCalculator.calculate(fix.latitude, fix.longitude, now / 86_400_000L)
+            }
+            val env = EnvironmentContextBuilder.build(now, lastFix, powerSnapshot, connectivityState, daylight, null)
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Environment", style = MaterialTheme.typography.titleMedium)
+                    if (daylight is DaylightResult.Normal && lastFix != null) {
+                        val fixNow = lastFix
+                        val minutesLeft = ((daylight.sunsetUtcMinutes - (now / 60_000L % 1440)).toInt() + 1440) % 1440
+                        val leftText = if (fixNow != null && DaylightCalculator.isDaylight(now, fixNow.latitude, fixNow.longitude)) {
+                            " · ${minutesLeft / 60}h ${minutesLeft % 60}m left"
+                        } else " · currently dark (calculated)"
+                        Text(
+                            "Daylight (calculated): sunrise ${DaylightCalculator.formatUtc(daylight.sunriseUtcMinutes)}" +
+                                " sunset ${DaylightCalculator.formatUtc(daylight.sunsetUtcMinutes)}$leftText",
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                        Text(env.daylightLabel, style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Text(env.daylightLabel, style = MaterialTheme.typography.bodyLarge)
+                    }
+                    Text(
+                        cachedWeatherText ?: "No live weather — offline mode never shows cached as live",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+        }
+
         Text(report.summary, style = MaterialTheme.typography.bodyLarge)
         Text(
             "Checked from stored capability state. Nothing here needs a network connection.",
@@ -403,8 +497,12 @@ private fun HomeScreen(
             val guidanceRecord = remember(situation.title) {
                 DeterministicSearch.search(situation.title).firstOrNull()?.record
             }
-            val proposed = remember(situation.id, snapshot) {
-                SituationPlanner.plan(situation, guidanceRecord, snapshot, hasGpsFix = false)
+            val proposed = remember(situation.id, snapshot, powerSnapshot) {
+                // Phase 7: feed PowerPolicy shed flag into the (already battery-aware) planner.
+                SituationPlanner.plan(
+                    situation, guidanceRecord, snapshot, hasGpsFix = latestSnapshot != null,
+                    batterySaver = PowerPolicy.actionsFor(powerSnapshot.profile).shedModelEnhancement,
+                )
             }
             if (proposed.isEmpty()) {
                 Text("No tasks proposed. Open Emergency guidance for step-by-step help.", style = MaterialTheme.typography.bodyMedium)
@@ -435,6 +533,9 @@ private fun HomeScreen(
         }
         NavButton("Conversation", "Ask questions; answers come only from stored local guidance") {
             onNavigate(Destination.CONVERSATION)
+        }
+        NavButton("Preparedness", "Checklists, inventory, plan notes and emergency contacts — on this device only") {
+            onNavigate(Destination.PREPAREDNESS)
         }
         NavButton("Disaster status", "Manually record a disaster profile — never set automatically") {
             onNavigate(Destination.DISASTER)
@@ -783,14 +884,49 @@ private fun FieldScreen(
     snapshot: CapabilitySnapshot,
     waypoints: List<StoredWaypoint>,
     container: AppContainer,
-    onAddWaypoint: (String) -> Unit,
+    latestSnapshot: LocationSnapshotRecord? = null,
+    onAddWaypoint: (StoredWaypoint) -> Unit,
 ) {
     var waypointName by remember { mutableStateOf("") }
     var showRationale by remember { mutableStateOf(false) }
     var locationStatus by remember { mutableStateOf<String?>(null) }
     var locationFixText by remember { mutableStateOf<String?>(null) }
+    var lastFix by remember { mutableStateOf<LocationFix?>(null) }
+    var selectedWaypointId by remember { mutableStateOf<String?>(null) }
+    var bearingPlan by remember { mutableStateOf<RoutePlan?>(null) }
+    var bearingError by remember { mutableStateOf<String?>(null) }
+    var bearingForWaypoint by remember { mutableStateOf<String?>(null) }
+    val compass by container.compassProvider.readings.collectAsState(
+        initial = CompassReading.unavailable()
+    )
     val scope = rememberCoroutineScope()
     val report = remember(snapshot) { ReadinessCalculator.calculate(snapshot) }
+
+    // Seed lastFix from the persisted stage-2 snapshot so bearing/distance work without a new fix.
+    LaunchedEffect(latestSnapshot?.capturedAt) {
+        if (lastFix == null && latestSnapshot != null) {
+            val s = latestSnapshot
+            lastFix = LocationFix(s.latitude, s.longitude, s.accuracyM,
+                (System.currentTimeMillis() - s.capturedAt).coerceAtLeast(0L), s.provider, s.isMock, s.quality, s.capturedAt)
+            locationFixText = "±${s.accuracyM.toInt()} m · saved snapshot · ${s.provider} · ${s.quality.name}" +
+                (if (s.isMock) " · mock location" else "")
+        }
+    }
+
+    fun showBearingFor(wp: StoredWaypoint) {
+        scope.launch {
+            bearingForWaypoint = wp.name
+            bearingPlan = null; bearingError = null
+            val result = container.routingEngine.route(
+                RouteRequest(fromFix = lastFix, toWaypoint = wp, allowBearingFallback = true)
+            )
+            when (result) {
+                is AppResult.Success -> bearingPlan = result.data
+                is AppResult.Failure -> bearingError = "No bearing available: ${result.error.message}. " +
+                    "Get a location fix and a waypoint with coordinates first — no bearing is invented."
+            }
+        }
+    }
 
     fun requestFreshFix() {
         scope.launch {
@@ -798,6 +934,7 @@ private fun FieldScreen(
             when (val result = container.locationProvider.freshFix(5_000L)) {
                 is AppResult.Success -> {
                     val fix = result.data
+                    lastFix = fix
                     locationFixText = "±${fix.accuracyM.toInt()} m · age ${(fix.ageMs / 1000)}s · ${fix.provider} · ${fix.quality.name}" +
                         (if (fix.isMock) " · mock location" else "")
                     locationStatus = "Location fix found (${fix.quality.name})."
@@ -858,15 +995,42 @@ private fun FieldScreen(
         }
         locationStatus?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         locationFixText?.let { Text("Fix: $it", style = MaterialTheme.typography.bodyLarge) }
-        Text("Coordinates are shown only as accuracy, age and provider. No bearing is invented.", style = MaterialTheme.typography.bodySmall)
+        Text("Coordinates are shown as accuracy, age and provider. Bearing below is straight-line only — never a route.", style = MaterialTheme.typography.bodySmall)
+
+        // Phase 6 compass: collected only while Field is shown; sensor unregisters on leaving.
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Compass", style = MaterialTheme.typography.titleMedium)
+                if (!compass.available || compass.headingDeg == null) {
+                    Text("Compass unavailable on this device", style = MaterialTheme.typography.bodyLarge)
+                    Text(compass.message ?: "No compass sensor was found. Survivor does not invent a heading.", style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${compass.headingDeg!!.toInt().toString().padStart(3, '0')}°",
+                            style = MaterialTheme.typography.displayMedium,
+                        )
+                        Text(compass.cardinalText ?: "", style = MaterialTheme.typography.headlineSmall)
+                    }
+                    Text("Heading from device sensor · accuracy: ${compass.accuracy.name}", style = MaterialTheme.typography.bodyMedium)
+                    if (compass.accuracy == CompassAccuracy.UNCALIBRATED || compass.accuracy == CompassAccuracy.LOW) {
+                        Text(
+                            "Uncalibrated compass — move the phone in a figure-of-eight away from metal and magnets, then re-check.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            }
+        }
 
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("No map pack installed", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Offline maps arrive with downloaded regional packs (next stages). " +
-                        "Until then, Field shows capability state and your manual waypoints only. " +
-                        "No bearing or distance is shown without coordinates you provided.",
+                    "Offline maps arrive with downloaded regional packs (provider not yet selected — spike S2 deferred). " +
+                        "Until then, Field shows capability state, compass, and your waypoints. " +
+                        "With a GPS fix and a waypoint with coordinates, Survivor shows a straight-line bearing — " +
+                        "never a fabricated route.",
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
@@ -885,13 +1049,35 @@ private fun FieldScreen(
             onClick = {
                 val name = waypointName.trim()
                 if (name.isNotEmpty()) {
-                    onAddWaypoint(name)
+                    val now = System.currentTimeMillis()
+                    val fix = lastFix
+                    onAddWaypoint(StoredWaypoint(
+                        id = UUID.randomUUID().toString(), name = name, createdAt = now, updatedAt = now,
+                        latitude = fix?.latitude, longitude = fix?.longitude, accuracyM = fix?.accuracyM,
+                        source = if (fix != null) WaypointSource.GPS else WaypointSource.MANUAL))
                     waypointName = ""
                 }
             },
             modifier = Modifier.heightIn(min = 56.dp),
             enabled = waypointName.isNotBlank()
         ) { Text("Add waypoint") }
+        OutlinedButton(
+            onClick = {
+                val fix = lastFix
+                if (fix != null) {
+                    val now = System.currentTimeMillis()
+                    onAddWaypoint(StoredWaypoint(
+                        id = UUID.randomUUID().toString(),
+                        name = waypointName.trim().ifBlank { "Current location" },
+                        createdAt = now, updatedAt = now,
+                        latitude = fix.latitude, longitude = fix.longitude, accuracyM = fix.accuracyM,
+                        source = WaypointSource.GPS))
+                    waypointName = ""
+                }
+            },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            enabled = lastFix != null,
+        ) { Text(if (lastFix != null) "Save current location as waypoint" else "Save current location — needs a fix first") }
 
         if (waypoints.isEmpty()) {
             Text(
@@ -900,12 +1086,61 @@ private fun FieldScreen(
             )
         } else {
             for (wp in waypoints) {
-                Card(modifier = Modifier.fillMaxWidth()) {
+                val fix = lastFix
+                val bearingDistanceText = if (fix != null && wp.latitude != null && wp.longitude != null) {
+                    val b = GeoMath.initialBearingDeg(fix.latitude, fix.longitude, wp.latitude, wp.longitude)
+                    val d = GeoMath.haversineMeters(fix.latitude, fix.longitude, wp.latitude, wp.longitude)
+                    val distText = if (d >= 1000.0) "%.2f km".format(d / 1000.0) else "${d.toInt()} m"
+                    "${b.toInt()}° ${GeoMath.cardinal8(b)} · $distText (straight line)"
+                } else null
+                Card(
+                    onClick = { selectedWaypointId = wp.id; showBearingFor(wp) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                ) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Text(wp.name, style = MaterialTheme.typography.bodyLarge)
                         Text(
                             if (wp.latitude != null) "Saved · ${wp.source.name}" else "Manual entry — no coordinates recorded",
                             style = MaterialTheme.typography.bodySmall)
+                        if (bearingDistanceText != null) {
+                            Text(bearingDistanceText, style = MaterialTheme.typography.bodyMedium)
+                        } else if (fix == null) {
+                            Text("No fix yet — get a fix to see bearing and distance.", style = MaterialTheme.typography.bodySmall)
+                        } else {
+                            Text("This waypoint has no coordinates — no bearing shown.", style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (selectedWaypointId == wp.id) Text("Tap again to refresh bearing", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+
+        if (bearingForWaypoint != null) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Bearing to: $bearingForWaypoint", style = MaterialTheme.typography.titleMedium)
+                    val plan = bearingPlan
+                    if (plan != null) {
+                        Text(plan.label + ". Check ground conditions.", style = MaterialTheme.typography.bodyLarge)
+                        val b = plan.bearingDeg
+                        val distText = if (plan.distanceM >= 1000.0) "%.2f km".format(plan.distanceM / 1000.0) else "${plan.distanceM.toInt()} m"
+                        if (b != null) {
+                            Text("${b.toInt()}° ${GeoMath.cardinal8(b)} · $distText straight-line distance", style = MaterialTheme.typography.bodyLarge)
+                        }
+                        Text("Source: ${plan.source}", style = MaterialTheme.typography.bodyMedium)
+                        lastFix?.let { fix ->
+                            Text(
+                                "From fix ±${fix.accuracyM.toInt()} m · age ${(fix.ageMs / 1000)}s · ${fix.provider} · ${fix.quality.name}" +
+                                    (if (fix.isMock) " · mock location" else ""),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        for (w in plan.coverageWarnings) Text(w, style = MaterialTheme.typography.bodySmall)
+                    } else if (bearingError != null) {
+                        Text(bearingError!!, style = MaterialTheme.typography.bodyMedium)
+                        Text("Guidance: get a location fix above, save the waypoint with coordinates, then tap it again.", style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        Text("Calculating straight-line bearing…", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
@@ -1077,6 +1312,10 @@ private fun ConversationScreen(
 @Composable
 private fun DisasterStatusScreen(
     disaster: DisasterProfileSettings,
+    snapshot: CapabilitySnapshot = CapabilitySnapshot(),
+    powerSnapshot: PowerSnapshot = PowerSnapshot(),
+    preparedCount: Int = 0,
+    contactsCount: Int = 0,
     onSet: (DisasterProfileSettings) -> Unit,
     onClear: () -> Unit,
 ) {
@@ -1093,6 +1332,69 @@ private fun DisasterStatusScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Disaster status", style = MaterialTheme.typography.titleLarge)
+
+        // Phase 7 pre-disaster readiness: derived per-resource from CapabilitySnapshot + counts (no generic claim).
+        Text("Pre-disaster readiness", style = MaterialTheme.typography.titleMedium)
+        val readinessRows = listOf(
+            ReadinessRowView(
+                symbol = if (snapshot.modelInstalled) "✓" else "▲",
+                name = "Local guidance / model",
+                detail = if (snapshot.modelInstalled) "Model installed${snapshot.modelVersion?.let { " v$it" } ?: ""}"
+                    else "Deterministic guidance available; no AI model installed",
+            ),
+            ReadinessRowView(
+                symbol = if (snapshot.knowledgePackPresent && snapshot.knowledgePackValid) "✓" else "✕",
+                name = "Sample knowledge",
+                detail = if (snapshot.knowledgePackPresent) "Installed v${snapshot.knowledgePackVersion ?: "?"} · checksum-verified"
+                    else "No knowledge pack installed",
+            ),
+            ReadinessRowView(
+                symbol = if (snapshot.mapsPresent) "✓" else "✕",
+                name = "Offline maps",
+                detail = if (snapshot.mapsPresent) (snapshot.mapsRegion?.let { "Region: $it" } ?: "Map pack present")
+                    else "No map pack installed — straight-line bearing only, no routes",
+            ),
+            ReadinessRowView(
+                symbol = when (snapshot.gpsCapable) { true -> "✓"; false -> "✕"; null -> "?" },
+                name = "GPS",
+                detail = snapshot.gpsDetail ?: "Not checked",
+            ),
+            ReadinessRowView(
+                symbol = when (snapshot.compassCapable) { true -> "✓"; false -> "✕"; null -> "?" },
+                name = "Compass",
+                detail = snapshot.compassDetail ?: "Not checked",
+            ),
+            ReadinessRowView(
+                symbol = if ((snapshot.storageFreeGb ?: 0.0) >= 2.0) "✓" else if (snapshot.storageFreeGb != null) "▲" else "?",
+                name = "Storage",
+                detail = snapshot.storageFreeGb?.let { "%.1f GB free".format(it) } ?: "Not checked",
+            ),
+            ReadinessRowView(
+                symbol = if (powerSnapshot.profile == PowerLevel.NORMAL) "✓" else "▲",
+                name = "Battery / power",
+                detail = "${powerSnapshot.levelPercent?.let { "$it%" } ?: "level unknown"} · profile ${powerSnapshot.profile.name}" +
+                    (if (powerSnapshot.charging) " · charging" else "") +
+                    (if (powerSnapshot.powerSaveMode) " · saver on" else "") +
+                    " · thermal ${powerSnapshot.thermalStatus.name}",
+            ),
+            ReadinessRowView(
+                symbol = if (preparedCount > 0) "✓" else "?",
+                name = "Preparedness items",
+                detail = if (preparedCount > 0) "$preparedCount item(s) stored on this device" else "None added yet — see Preparedness",
+            ),
+            ReadinessRowView(
+                symbol = if (contactsCount > 0) "✓" else "?",
+                name = "Emergency contacts",
+                detail = if (contactsCount > 0) "$contactsCount contact(s) stored on this device" else "None added yet — see Preparedness",
+            ),
+            ReadinessRowView(
+                symbol = if (snapshot.lastSelfTestAt != null) "✓" else "?",
+                name = "Last self-test",
+                detail = snapshot.lastSelfTestAt?.let { "Run (epoch $it)" } ?: "Never run — run it from Home",
+            ),
+        )
+        for (row in readinessRows) { row }
+        HorizontalDivider()
         Text(
             "A disaster profile is only ever set manually by you. " +
                 "Losing connectivity, signal, or power never switches it on automatically, " +
@@ -1167,6 +1469,7 @@ private fun SettingsScreen(
     samplePack: PackInstallRecord?,
     packsSizeBytes: Long,
     settings: AppSettings,
+    powerSnapshot: PowerSnapshot = PowerSnapshot(),
     onVerifySamplePack: () -> Unit,
     onThemeDark: (Boolean?) -> Unit,
 ) {
@@ -1202,6 +1505,31 @@ private fun SettingsScreen(
 
         HorizontalDivider()
 
+        HorizontalDivider()
+        Text("Power", style = MaterialTheme.typography.titleMedium)
+        run {
+            val actions = PowerPolicy.actionsFor(powerSnapshot.profile)
+            val shed = PowerPolicy.shedDescriptions(powerSnapshot.profile)
+            ReadinessRowView("●", "Battery level", powerSnapshot.levelPercent?.let { "$it%" } ?: "Unknown on this device")
+            ReadinessRowView("●", "Charging", if (powerSnapshot.charging) "Charging" else "Not charging")
+            ReadinessRowView("●", "Battery saver", if (powerSnapshot.powerSaveMode) "On" else "Off")
+            ReadinessRowView("●", "Thermal status", powerSnapshot.thermalStatus.name)
+            ReadinessRowView(
+                if (powerSnapshot.profile == PowerLevel.NORMAL) "✓" else "▲",
+                "Power profile",
+                "${powerSnapshot.profile.name} (conserve <${PowerPolicy.CONSERVE_THRESHOLD_PERCENT}%, " +
+                    "critical <${PowerPolicy.CRITICAL_THRESHOLD_PERCENT}% — ADR-0008 proposed)",
+            )
+            Text(
+                if (shed.isEmpty()) "Nothing is shed at the current profile."
+                else "Shed/deferred now: ${shed.joinToString(", ")}. " +
+                    "(defer sync: ${actions.deferSync}, defer packs: ${actions.deferPacks}, " +
+                    "shed model enhancement: ${actions.shedModelEnhancement}, reduce map refresh: ${actions.reduceMapRefresh})",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+
+        HorizontalDivider()
         Text("Storage & resources", style = MaterialTheme.typography.titleMedium)
         Text(report.summary, style = MaterialTheme.typography.bodyLarge)
         for (row in report.rows) {

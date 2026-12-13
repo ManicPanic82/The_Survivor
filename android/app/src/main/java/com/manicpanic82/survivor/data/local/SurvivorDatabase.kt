@@ -26,6 +26,8 @@ abstract class SurvivorDatabase : RoomDatabase() {
     abstract fun readinessDao(): ReadinessDao
     abstract fun appStateDao(): AppStateDao
     abstract fun knowledgeEntryDao(): KnowledgeEntryDao
+    abstract fun preparednessDao(): PreparednessDao
+    abstract fun emergencyContactDao(): EmergencyContactDao
 
     companion object {
         // v1 only. Next schema change MUST add an explicit Migration(1, 2) here — no destructive fallback.

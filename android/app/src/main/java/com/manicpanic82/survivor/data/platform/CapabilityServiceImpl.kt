@@ -48,8 +48,7 @@ class CapabilityServiceImpl(
         val pct = batteryPercent(level, scale)
         // Note: charging state is read for completeness; snapshot field is percent only (stage 2).
         val freeBytes = try { StatFs(appContext.filesDir.absolutePath).availableBytes } catch (_: Exception) { 0L }
-        val hasCompass = (appContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager)
-            ?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) != null
+        val hasCompass = hasCompassSensor(appContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager)
         val locMgr = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
         val providerEnabled = locMgr?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true ||
             locMgr?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true
