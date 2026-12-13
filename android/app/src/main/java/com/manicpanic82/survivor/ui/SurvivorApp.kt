@@ -51,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -160,9 +161,13 @@ fun SurvivorApp() {
 @Composable
 private fun SurvivorAppContent(container: AppContainer) {
     val scope = rememberCoroutineScope()
-    var destination by remember { mutableStateOf(Destination.HOME) }
-    var showCallConfirm by remember { mutableStateOf(false) }
-    var selectedEmergencyCategory by remember { mutableStateOf<String?>(null) }
+    // rememberSaveable: navigation state must survive Activity recreation
+    // (rotation/config change). On the CPH2307, auto-rotate recreated the
+    // Activity and every tab tap "reverted" to Home with plain remember
+    // (device evidence 2026-12-13).
+    var destination by rememberSaveable { mutableStateOf(Destination.HOME) }
+    var showCallConfirm by rememberSaveable { mutableStateOf(false) }
+    var selectedEmergencyCategory by rememberSaveable { mutableStateOf<String?>(null) }
 
     val settings by container.settingsRepository.settings.collectAsState(initial = AppSettings())
     val capability by container.capabilityService.snapshot.collectAsState()
