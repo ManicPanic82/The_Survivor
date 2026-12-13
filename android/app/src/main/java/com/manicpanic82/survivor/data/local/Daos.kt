@@ -86,6 +86,17 @@ interface ReadinessDao {
 }
 
 @Dao
+interface KnowledgeEntryDao {
+    @Query("SELECT COUNT(*) FROM knowledge_entries") suspend fun count(): Int
+    @Query("SELECT * FROM knowledge_entries ORDER BY entryId ASC") suspend fun all(): List<KnowledgeEntryEntity>
+    @Query("SELECT * FROM knowledge_entries WHERE entryId = :entryId ORDER BY packVersion DESC LIMIT 1")
+    suspend fun byId(entryId: String): KnowledgeEntryEntity?
+    @Query("SELECT * FROM knowledge_entries WHERE entryId = :entryId AND packVersion = :version LIMIT 1")
+    suspend fun byIdVersion(entryId: String, version: String): KnowledgeEntryEntity?
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsert(e: KnowledgeEntryEntity)
+}
+
+@Dao
 interface AppStateDao {
     @Query("SELECT * FROM app_state WHERE id = 'singleton'") fun flow(): Flow<AppStateEntity?>
     @Query("SELECT * FROM app_state WHERE id = 'singleton'") suspend fun get(): AppStateEntity?

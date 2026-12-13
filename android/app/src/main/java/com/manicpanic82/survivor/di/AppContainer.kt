@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.manicpanic82.survivor.data.local.LocationSnapshotRepositoryImpl
 import com.manicpanic82.survivor.data.local.MessageRepositoryImpl
+import com.manicpanic82.survivor.data.local.RoomKnowledgeRepositoryImpl
 import com.manicpanic82.survivor.data.local.PackRepositoryImpl
 import com.manicpanic82.survivor.data.local.ReadinessRepositoryImpl
 import com.manicpanic82.survivor.data.local.SettingsRepositoryImpl
@@ -17,7 +18,18 @@ import com.manicpanic82.survivor.data.platform.LocationProviderImpl
 import com.manicpanic82.survivor.data.resources.HttpPackDownloader
 import com.manicpanic82.survivor.data.resources.PackDownloader
 import com.manicpanic82.survivor.data.resources.PackInstaller
+import com.manicpanic82.survivor.domain.CapabilityId
+import com.manicpanic82.survivor.domain.CapabilityState
+import com.manicpanic82.survivor.domain.intelligence.BuiltInTools
+import com.manicpanic82.survivor.domain.intelligence.CapabilityRegistryImpl
+import com.manicpanic82.survivor.domain.intelligence.DeterministicModelProvider
+import com.manicpanic82.survivor.domain.intelligence.InMemoryProvenanceRecorder
+import com.manicpanic82.survivor.domain.intelligence.ToolPipeline
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.io.File
 
@@ -35,6 +47,39 @@ class AppContainer(context: Context) {
     val syncQueueRepository = SyncQueueRepositoryImpl(database)
     val connectivityMonitor = ConnectivityMonitorImpl(appContext)
     val locationProvider = LocationProviderImpl(appContext)
+    val knowledgeRepository = RoomKnowledgeRepositoryImpl(database)
+    val provenanceRecorder = InMemoryProvenanceRecorder()
+    var capabilityServiceRef: CapabilityServiceImpl? = null
+    val localModelProvider = DeterministicModelProvider()
+    val toolPipeline = ToolPipeline(
+        definitions = BuiltInTools.definitions,
+        executors = BuiltInTools.executorsFor(
+            capabilityProvider = { capabilityServiceRef?.snapshot?.value ?: com.manicpanic82.survivor.domain.CapabilitySnapshot() },
+            searchProvider = { q ->
+                val r = knowledgeRepository.search(com.manicpanic82.survivor.domain.KnowledgeQuery(q))
+                (r as? com.manicpanic82.survivor.domain.AppResult.Success)?.data
+                    ?: com.manicpanic82.survivor.domain.DeterministicSearch.search(q)
+            },
+        ),
+        provenance = provenanceRecorder,
+    )
+    val capabilityRegistry = CapabilityRegistryImpl().also { registry ->
+        // Model state: Deterministic present => Degraded("no AI model installed"); NoModel-only config => Unavailable.
+        registry.update(
+            com.manicpanic82.survivor.domain.CapabilitySnapshot(),
+            mapOf(CapabilityId.MODEL to CapabilityState.Degraded("no AI model installed")),
+        )
+    }
+
+    private val seedScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    init {
+        seedScope.launch { knowledgeRepository.ensureSeeded() }
+    }
+
+    /** Awaitable seed hook for UI startup (idempotent). */
+    suspend fun ensureKnowledgeSeeded() = knowledgeRepository.ensureSeeded()
+
     val packDownloader: PackDownloader = HttpPackDownloader()
     val packsRoot: File = File(appContext.filesDir, "packs").apply { mkdirs() }
     val packInstaller = PackInstaller(packsRoot, packRepository)
@@ -45,6 +90,19 @@ class AppContainer(context: Context) {
         hasActiveKnowledgePack = { runBlocking { packRepository.active(SAMPLE_PACK_ID) != null } },
         knowledgePackVersionProvider = { runBlocking { packRepository.active(SAMPLE_PACK_ID)?.version } },
     )
+
+    init {
+        capabilityServiceRef = capabilityService
+        refreshCapabilityRegistry()
+    }
+
+    /** Rebuild registry snapshot from the live capability service; deterministic model => Degraded (no AI model). */
+    fun refreshCapabilityRegistry() {
+        capabilityRegistry.update(
+            capabilityService.snapshot.value,
+            mapOf(CapabilityId.MODEL to CapabilityState.Degraded("no AI model installed")),
+        )
+    }
 
     fun packsDirSizeBytes(): Long = packsRoot.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 

@@ -193,3 +193,47 @@ interface SyncQueuePort {
     suspend fun enqueue(item: SyncItem): AppResult<String>
     fun observe(): Flow<List<SyncItem>>
 }
+
+// ---- Stage 3: resident intelligence ports (plan §2 frozen contracts) ----
+
+enum class CapabilityId { MODEL, KNOWLEDGE, MAPS, ROUTING, GPS, COMPASS, STORAGE, BATTERY, VOICE, COMMS }
+
+/** Available / Degraded / Unavailable (+detail) per capability. Degraded/Unavailable must degrade, never error callers. */
+sealed class CapabilityState {
+    data class Available(val detail: String? = null) : CapabilityState()
+    data class Degraded(val detail: String) : CapabilityState()
+    data class Unavailable(val detail: String) : CapabilityState()
+}
+
+/** Registry snapshot wrapping the existing readiness [CapabilitySnapshot] plus per-capability states. */
+data class CapabilityRegistrySnapshot(
+    val base: CapabilitySnapshot = CapabilitySnapshot(),
+    val states: Map<CapabilityId, CapabilityState> = emptyMap(),
+    val updatedAt: Long? = null,
+) {
+    fun state(id: CapabilityId): CapabilityState = states[id] ?: CapabilityState.Unavailable("unknown capability $id")
+}
+
+interface CapabilityRegistry {
+    val snapshot: StateFlow<CapabilityRegistrySnapshot>
+    fun state(id: CapabilityId): CapabilityState
+    fun update(base: CapabilitySnapshot, providerStates: Map<CapabilityId, CapabilityState>)
+}
+
+data class KnowledgeQuery(
+    val text: String,
+    val region: String? = null,
+    val maxSeverity: Severity? = null,
+    val limit: Int = 10,
+)
+
+interface KnowledgeRepository {
+    suspend fun search(query: KnowledgeQuery): AppResult<List<KnowledgeHit>>
+    suspend fun record(id: String, version: String): AppResult<KnowledgeRecord>
+}
+
+/** Content-free provenance sink (ids/versions only, never prompt/location/medical text): plan §2/§7. */
+interface ProvenanceRecorder {
+    fun record(ref: String)
+    val recorded: List<String>
+}

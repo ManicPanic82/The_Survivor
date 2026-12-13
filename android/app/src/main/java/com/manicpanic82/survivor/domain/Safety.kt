@@ -8,7 +8,10 @@ package com.manicpanic82.survivor.domain
  */
 data class SafetyContext(
     val requiresEscalationFirst: Boolean = false
-)
+) {
+    /** Stage-3 tool-execution context: the supervisor denies any toolId not in the known registry. */
+    data class ToolExecution(val toolId: String, val consequential: Boolean = false)
+}
 
 /**
  * Outcome of a safety evaluation.
@@ -70,4 +73,15 @@ object SafetySupervisor {
             else -> SafetyDecision.Allow
         }
     }
+
+    /**
+     * Stage-3 tool veto: unknown toolIds are Denied (unoverrideable) before any executor runs.
+     * Known tools are Allowed here; consequential confirmation is the ToolValidator/pipeline's job.
+     */
+    fun evaluateTool(ctx: SafetyContext.ToolExecution, knownToolIds: Set<String>): SafetyDecision =
+        if (ctx.toolId !in knownToolIds) {
+            SafetyDecision.Deny("Unknown tool '${ctx.toolId}' is not in the registry; execution denied.")
+        } else {
+            SafetyDecision.Allow
+        }
 }

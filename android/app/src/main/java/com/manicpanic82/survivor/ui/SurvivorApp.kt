@@ -77,6 +77,20 @@ import com.manicpanic82.survivor.domain.resources.PackInstallRecord
 import com.manicpanic82.survivor.ui.theme.SurvivorTheme
 import com.manicpanic82.survivor.domain.DeterministicAssistant
 import com.manicpanic82.survivor.domain.DeterministicSearch
+import com.manicpanic82.survivor.domain.KnowledgeQuery
+import com.manicpanic82.survivor.domain.intelligence.Intent as DomainIntent
+import com.manicpanic82.survivor.domain.intelligence.IntentClassifier
+import com.manicpanic82.survivor.domain.intelligence.ModelChunk
+import com.manicpanic82.survivor.domain.intelligence.ModelRequest
+import com.manicpanic82.survivor.domain.intelligence.RouteDecision
+import com.manicpanic82.survivor.domain.intelligence.SituationPlanner
+import com.manicpanic82.survivor.domain.intelligence.SpecialistRouter
+import com.manicpanic82.survivor.domain.safety.EmergencyEvent
+import com.manicpanic82.survivor.domain.safety.EmergencySession
+import com.manicpanic82.survivor.domain.safety.EmergencySessionMachine
+import com.manicpanic82.survivor.domain.safety.QuestionId
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.toList
 import com.manicpanic82.survivor.domain.ReadinessCalculator
 import com.manicpanic82.survivor.domain.ReadinessStatus
 import com.manicpanic82.survivor.domain.SafetyContext
@@ -127,6 +141,8 @@ private fun SurvivorAppContent(container: AppContainer) {
     var packsSizeBytes by remember { mutableStateOf(0L) }
     LaunchedEffect(Unit) {
         container.capabilityService.refreshNow()
+        container.refreshCapabilityRegistry()
+        container.ensureKnowledgeSeeded()
         packsSizeBytes = container.packsDirSizeBytes()
         if (container.packRepository.active(AppContainer.SAMPLE_PACK_ID) == null) {
             container.installBundledSamplePack()
@@ -144,12 +160,13 @@ private fun SurvivorAppContent(container: AppContainer) {
             Box(modifier = Modifier.padding(padding).fillMaxSize()) {
                 when (destination) {
                     Destination.HOME -> HomeScreen(
-                        snapshot = snapshot, container = container,
+                        snapshot = snapshot, container = container, activeSituation = activeSituation,
                         onNavigate = { destination = it },
                         onEmergencyCategory = { cat -> selectedEmergencyCategory = cat; destination = Destination.EMERGENCY },
                     )
                     Destination.EMERGENCY -> EmergencyScreen(
                         initialCategory = selectedEmergencyCategory,
+                        container = container,
                         activeSituation = activeSituation,
                         onClearCategory = { selectedEmergencyCategory = null },
                         onCreateOrRestore = { title ->
@@ -179,7 +196,10 @@ private fun SurvivorAppContent(container: AppContainer) {
                             }
                         },
                     )
-                    Destination.CONVERSATION -> ConversationScreen(messages = messages, onSend = { query, reply, hits ->
+                    Destination.CONVERSATION -> ConversationScreen(
+                        messages = messages, container = container,
+                        onOpenEmergency = { destination = Destination.EMERGENCY },
+                        onSend = { query, reply, hits ->
                         scope.launch {
                             val now = System.currentTimeMillis()
                             container.messageRepository.append(StoredMessage(
@@ -326,6 +346,7 @@ private fun dialNow(context: android.content.Context, number: String) {
 private fun HomeScreen(
     snapshot: CapabilitySnapshot,
     container: AppContainer,
+    activeSituation: Situation? = null,
     onNavigate: (Destination) -> Unit,
     onEmergencyCategory: (String) -> Unit
 ) {
@@ -372,6 +393,35 @@ private fun HomeScreen(
                 name = row.displayName,
                 detail = row.detail
             )
+        }
+
+        // Stage 3: planner-proposed tasks for the active situation (deterministic, low-battery/map aware).
+        activeSituation?.let { situation ->
+            HorizontalDivider()
+            Text("Proposed tasks", style = MaterialTheme.typography.titleMedium)
+            Text("For active situation: ${situation.title} (${situation.state.name})", style = MaterialTheme.typography.bodyMedium)
+            val guidanceRecord = remember(situation.title) {
+                DeterministicSearch.search(situation.title).firstOrNull()?.record
+            }
+            val proposed = remember(situation.id, snapshot) {
+                SituationPlanner.plan(situation, guidanceRecord, snapshot, hasGpsFix = false)
+            }
+            if (proposed.isEmpty()) {
+                Text("No tasks proposed. Open Emergency guidance for step-by-step help.", style = MaterialTheme.typography.bodyMedium)
+            } else {
+                for (task in proposed) {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(task.title, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                "${task.kind} · ${task.state.name}" + (task.provenanceRef?.let { " · $it" } ?: "") +
+                                    (task.note?.let { " · $it" } ?: ""),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         HorizontalDivider()
@@ -454,6 +504,7 @@ private val lostOutdoorsQuestions = listOf(
 @Composable
 private fun EmergencyScreen(
     initialCategory: String?,
+    container: AppContainer? = null,
     activeSituation: Situation?,
     onClearCategory: () -> Unit,
     onCreateOrRestore: (String) -> Unit,
@@ -463,16 +514,29 @@ private fun EmergencyScreen(
     var category by remember(initialCategory) { mutableStateOf(initialCategory) }
     var answers by remember { mutableStateOf(mutableListOf<String>()) }
     var stepIndex by remember { mutableStateOf(0) }
+    // Stage 3: pure EmergencySession machine drives assessment/stepper state (pause preserves answers).
+    var session by remember { mutableStateOf<EmergencySession>(EmergencySession.Idle) }
     val activeSituationId = activeSituation?.id
 
-    val record = remember(category) {
+    val sampleRecord = remember(category) {
         when (category) {
             "Lost outdoors" -> com.manicpanic82.survivor.domain.SampleKnowledge.records.first { it.id == "lost-outdoors-stop-and-call" }
-            "Bleeding" -> com.manicpanic82.survivor.domain.SampleKnowledge.records.first { it.id == "severe-bleeding-escalation" }
-            "Power cut" -> com.manicpanic82.survivor.domain.SampleKnowledge.records.first { it.id == "keep-warm-and-signal" }
+            "Bleeding" -> com.manicpanic82.survivor.domain.SampleKnowledge.records.first { it.id == "bleeding-pressure-to-wound" }
+            "Power cut" -> com.manicpanic82.survivor.domain.SampleKnowledge.records.first { it.id == "power-cut-checklist" }
             else -> null
         }
     }
+    // Repository-first guidance (checksum-verified) with in-memory SAMPLE fallback on any DB failure.
+    var repoRecord by remember(sampleRecord?.id) { mutableStateOf<com.manicpanic82.survivor.domain.KnowledgeRecord?>(null) }
+    LaunchedEffect(sampleRecord?.id) {
+        val rec = sampleRecord
+        val c = container
+        if (rec != null && c != null) {
+            val result = c.knowledgeRepository.record(rec.id, rec.version)
+            repoRecord = (result as? AppResult.Success)?.data // null on failure -> sampleRecord fallback below
+        }
+    }
+    val record = repoRecord ?: sampleRecord
 
     Column(
         modifier = Modifier
@@ -501,6 +565,12 @@ private fun EmergencyScreen(
                         // Create-or-restore persisted situation on first answer; checkpoint per answer.
                         if (answers.isEmpty()) onCreateOrRestore("Lost outdoors")
                         answers = answers.toMutableList().apply { add(opt) }
+                        val started = if (session is EmergencySession.Idle) {
+                            EmergencySessionMachine.reduce(session, EmergencyEvent.BeginAssessment)
+                        } else session
+                        session = EmergencySessionMachine.reduce(
+                            started, EmergencyEvent.Answer(QuestionId.entries[stepIndex.coerceIn(0, 3)], opt),
+                        )
                         onCheckpoint("assessment-answer-${stepIndex + 1}: $opt", stepIndex)
                         stepIndex++
                     },
@@ -508,16 +578,60 @@ private fun EmergencyScreen(
                 ) { Text(opt) }
             }
         } else if (record != null) {
+            LaunchedEffect(record.id) {
+                if (session !is EmergencySession.PresentingStep && session !is EmergencySession.Paused) {
+                    session = EmergencySessionMachine.reduce(
+                        session, EmergencyEvent.BeginSteps(record.id, record.steps.size),
+                    )
+                }
+            }
+            if (category == "Bleeding") {
+                // Escalation-first screen: call banner appears BEFORE any steps.
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("Call 999 / 112 first", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Do not delay the emergency call to read the steps below. " +
+                                "These are SAMPLE, unreviewed general steps only.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            }
             InstructionStepper(
                 record = record,
-                onStepAdvance = { idx -> onCheckpoint("stepper-advance-${record.id}", idx) },
+                onStepAdvance = { idx ->
+                    session = EmergencySessionMachine.reduce(session, EmergencyEvent.NextStep)
+                    onCheckpoint("stepper-advance-${record.id}", idx)
+                },
+                onStepBack = {
+                    session = EmergencySessionMachine.reduce(session, EmergencyEvent.PreviousStep)
+                },
                 onDone = {
+                    session = EmergencySessionMachine.reduce(session, EmergencyEvent.Close("steps-completed"))
+                    session = EmergencySession.Idle
                     category = null
                     stepIndex = 0
                     answers = mutableListOf()
                     onClearCategory()
                 }
             )
+        }
+
+        // Stage-3 session machine pause/resume (answers/progress preserved across pause).
+        when (session) {
+            is EmergencySession.Assessing, is EmergencySession.PresentingStep ->
+                OutlinedButton(onClick = { session = EmergencySessionMachine.reduce(session, EmergencyEvent.Pause) }) {
+                    Text("Pause emergency session")
+                }
+            is EmergencySession.Paused ->
+                OutlinedButton(onClick = { session = EmergencySessionMachine.reduce(session, EmergencyEvent.Resume) }) {
+                    Text("Resume emergency session (answers kept)")
+                }
+            else -> Unit
         }
 
         activeSituation?.let { s ->
@@ -566,6 +680,7 @@ private fun CategoryTile(title: String, subtitle: String, onSelect: (String) -> 
 private fun InstructionStepper(
     record: com.manicpanic82.survivor.domain.KnowledgeRecord,
     onStepAdvance: (Int) -> Unit = {},
+    onStepBack: () -> Unit = {},
     onDone: () -> Unit
 ) {
     var index by remember(record.id) { mutableStateOf(0) }
@@ -642,7 +757,7 @@ private fun InstructionStepper(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (index > 0) {
                 OutlinedButton(
-                    onClick = { index-- },
+                    onClick = { index--; onStepBack() },
                     modifier = Modifier.weight(1f).heightIn(min = 56.dp)
                 ) { Text("Back") }
             }
@@ -812,14 +927,34 @@ private fun FieldScreen(
     }
 }
 
+/**
+ * Repository-first knowledge search; on typed DB failure (or empty result) falls back to the
+ * in-memory SAMPLE search. Both paths carry the same SAMPLE labelling downstream.
+ */
+private suspend fun searchKnowledgeWithFallback(
+    container: AppContainer?,
+    query: String,
+): List<com.manicpanic82.survivor.domain.KnowledgeHit> {
+    if (container != null) {
+        val result = container.knowledgeRepository.search(KnowledgeQuery(query))
+        val data = (result as? AppResult.Success)?.data
+        if (!data.isNullOrEmpty()) return data
+    }
+    return DeterministicSearch.search(query)
+}
+
 // ------------------------- Conversation -------------------------
 
 @Composable
 private fun ConversationScreen(
     messages: List<StoredMessage>,
+    container: AppContainer? = null,
+    onOpenEmergency: () -> Unit = {},
     onSend: (String, AssistantReply, List<com.manicpanic82.survivor.domain.KnowledgeHit>) -> Unit,
 ) {
     var input by remember { mutableStateOf("") }
+    var showEmergencyButton by remember { mutableStateOf(false) }
+    val conversationScope = rememberCoroutineScope()
 
     Column(
         modifier = Modifier
@@ -831,7 +966,7 @@ private fun ConversationScreen(
         Text("Conversation", style = MaterialTheme.typography.titleLarge)
         Text(
             "Answers are composed only from stored local guidance and labelled " +
-                "\"${DeterministicAssistant.NO_MODEL_LABEL}\". No AI model is installed in stage 1.",
+                "\"${DeterministicAssistant.NO_MODEL_LABEL}\". No AI model is installed (stage 3 deterministic provider).",
             style = MaterialTheme.typography.bodyMedium
         )
 
@@ -874,6 +1009,14 @@ private fun ConversationScreen(
             }
         }
 
+        if (showEmergencyButton) {
+            Button(
+                onClick = onOpenEmergency,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = DangerRed),
+            ) { Text("Open Emergency — call 999 / 112 first if someone is in danger") }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -891,10 +1034,35 @@ private fun ConversationScreen(
                 onClick = {
                     val q = input.trim()
                     if (q.isNotEmpty()) {
-                        val hits = DeterministicSearch.search(q)
-                        val reply = DeterministicAssistant.answer(q, hits)
-                        onSend(q, reply, hits)
                         input = ""
+                        conversationScope.launch {
+                            // Stage-3 send path: deterministic intent rules -> specialist router ->
+                            // repository search (in-memory SAMPLE fallback on DB failure) ->
+                            // deterministic provider chunks appended as the reply.
+                            val classified = IntentClassifier.classify(q)
+                            showEmergencyButton = classified.intent == DomainIntent.Emergency
+                            val hits = searchKnowledgeWithFallback(container, q)
+                            val decision = container?.let {
+                                SpecialistRouter.route(classified.intent, it.capabilityRegistry.snapshot.value)
+                            }
+                            val providerText = container?.localModelProvider?.generate(
+                                ModelRequest(prompt = q, contextRefs = hits.map { it.record.id }),
+                            )?.filterIsInstance<ModelChunk.TextDelta>()?.toList()
+                                ?.joinToString("") { it.text }
+                            val bodyText = providerText
+                                ?: DeterministicAssistant.answer(q, hits).message
+                            val reply = AssistantReply(
+                                message = if (decision is RouteDecision.Unavailable) {
+                                    "$bodyText\n${decision.fallbackText}"
+                                } else bodyText,
+                                provenance = hits.map {
+                                    val r = it.record
+                                    "${r.id}@${r.version} (${r.sourceOrg}, ${r.reviewStatus.name})"
+                                },
+                                isSample = hits.any { it.isSample },
+                            )
+                            onSend(q, reply, hits)
+                        }
                     }
                 },
                 modifier = Modifier.heightIn(min = 56.dp),

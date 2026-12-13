@@ -48,8 +48,55 @@ data class KnowledgeRecord(
     val warnings: List<String>,
     val contraindications: List<String>,
     val region: String = "UK",
-    val keywords: List<String> = emptyList()
+    val keywords: List<String> = emptyList(),
+    /** SHA-256 hex of the record payload. Empty allowed only for SAMPLE_UNREVIEWED (flagged UNVERIFIED, see validate()). */
+    val checksum: String = ""
 )
+
+/** Validation findings. [invalid]=false issues are warnings (SAMPLE checksum unverified), not hard failures. */
+enum class ValidationIssue(val invalid: Boolean = true) {
+    BLANK_ID, BLANK_TITLE, BAD_VERSION, UNKNOWN_SEVERITY, EMPTY_STEPS,
+    MISSING_CHECKSUM, MALFORMED_CHECKSUM,
+    UNVERIFIED_CHECKSUM(invalid = false),
+}
+
+/**
+ * Stage-3 record validation (ROADMAP §9). Rules:
+ *  - blank id/title, non semver-ish version (`x.y.z` with optional `-suffix`), empty/blank steps: invalid.
+ *  - severity unknown: invalid (unreachable via the enum today; kept as a defensive contract).
+ *  - checksum: REVIEWED (and STALE) records REQUIRE a 64-hex SHA-256 — empty = MISSING_CHECKSUM (invalid),
+ *    malformed = MALFORMED_CHECKSUM (invalid). SAMPLE_UNREVIEWED records may carry an empty checksum:
+ *    that is flagged UNVERIFIED_CHECKSUM (warning, `invalid=false`), never a hard failure; a present but
+ *    malformed checksum is still MALFORMED_CHECKSUM.
+ */
+fun KnowledgeRecord.validate(): List<ValidationIssue> {
+    val issues = mutableListOf<ValidationIssue>()
+    if (id.isBlank()) issues += ValidationIssue.BLANK_ID
+    if (title.isBlank()) issues += ValidationIssue.BLANK_TITLE
+    if (!Regex("""^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$""").matches(version.trim())) issues += ValidationIssue.BAD_VERSION
+    if (Severity.entries.none { it == severity }) issues += ValidationIssue.UNKNOWN_SEVERITY
+    if (steps.isEmpty() || steps.any { it.isBlank() }) issues += ValidationIssue.EMPTY_STEPS
+    val sum = checksum.trim().lowercase()
+    val wellFormed = Regex("""^[0-9a-f]{64}$""").matches(sum)
+    when {
+        sum.isEmpty() && reviewStatus == ReviewStatus.SAMPLE_UNREVIEWED -> issues += ValidationIssue.UNVERIFIED_CHECKSUM
+        sum.isEmpty() -> issues += ValidationIssue.MISSING_CHECKSUM
+        !wellFormed -> issues += ValidationIssue.MALFORMED_CHECKSUM
+    }
+    return issues
+}
+
+/** True when no *invalid* issues remain (UNVERIFIED_CHECKSUM warnings are allowed for SAMPLE records). */
+fun KnowledgeRecord.isValid(): Boolean = validate().none { it.invalid }
+
+/** Deterministic SHA-256 (hex) over stable record fields; used for seeded-row checksum verification. */
+fun computeRecordChecksum(id: String, version: String, title: String, steps: List<String>): String {
+    val payload = listOf(id, version, title, steps.joinToString("\n")).joinToString("|")
+    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(payload.toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { "%02x".format(it) }
+}
+
+fun KnowledgeRecord.computedChecksum(): String = computeRecordChecksum(id, version, title, steps)
 
 /**
  * A search hit with score and the record it matched.
@@ -76,7 +123,7 @@ object SampleKnowledge {
     val records: List<KnowledgeRecord> = listOf(
         KnowledgeRecord(
             id = "lost-outdoors-stop-and-call",
-            version = "0.1-sample",
+            version = "0.1.0",
             title = "Lost outdoors — stop and call for help",
             domain = "navigation",
             severity = Severity.HIGH,
@@ -101,7 +148,7 @@ object SampleKnowledge {
         ),
         KnowledgeRecord(
             id = "keep-warm-and-signal",
-            version = "0.1-sample",
+            version = "0.1.0",
             title = "Keep warm and signal for rescue",
             domain = "shelter",
             severity = Severity.MODERATE,
@@ -126,7 +173,7 @@ object SampleKnowledge {
         ),
         KnowledgeRecord(
             id = "severe-bleeding-escalation",
-            version = "0.1-sample",
+            version = "0.1.0",
             title = "Severe bleeding — call emergency services first",
             domain = "first-aid",
             severity = Severity.CRITICAL,
@@ -148,6 +195,53 @@ object SampleKnowledge {
                 "If the wound is to the neck or torso and pressure is not possible, follow the emergency call handler's instructions exactly."
             ),
             keywords = listOf("bleeding", "blood", "wound", "injured", "injury", "first aid", "severe", "pressure", "casualty")
+        ),
+        KnowledgeRecord(
+            id = "bleeding-pressure-to-wound",
+            version = "0.1.0",
+            title = "Pressure on a wound — general steps first-aid",
+            domain = "first-aid",
+            severity = Severity.CRITICAL,
+            sourceOrg = "SAMPLE — not yet sourced from NHS / Resuscitation Council UK",
+            reviewStatus = ReviewStatus.SAMPLE_UNREVIEWED,
+            steps = listOf(
+                "Call 999 / 112 first if the wound is deep, spurting, uncontrolled, or the person is unwell. Do not delay the call to read these steps.",
+                "If safe to do so, press firmly over the wound with a clean cloth, dressing, or your hand.",
+                "Keep steady pressure on and do not repeatedly lift the cloth to check.",
+                "If blood soaks through, add another cloth on top rather than removing the first.",
+                "Keep the casualty warm and still while waiting for emergency services, and follow the call handler's instructions."
+            ),
+            warnings = listOf(
+                "This sample does not replace trained first-aid instruction. Follow the call handler's instructions.",
+                "Wash your hands or use gloves if available, but do not delay pressure or the emergency call to find them."
+            ),
+            contraindications = listOf(
+                "EMERGENCY ESCALATION FIRST: if bleeding is severe or uncontrolled, STOP and call 999 / 112 before any other step. Do not remove an object embedded in the wound — press around it and follow the call handler."
+            ),
+            keywords = listOf("pressure", "wound", "cloth", "dressing", "bandage")
+        ),
+        KnowledgeRecord(
+            id = "power-cut-checklist",
+            version = "0.1.0",
+            title = "Power cut — household checklist",
+            domain = "resilience",
+            severity = Severity.MODERATE,
+            sourceOrg = "SAMPLE — not yet sourced from an authoritative body",
+            reviewStatus = ReviewStatus.SAMPLE_UNREVIEWED,
+            steps = listOf(
+                "Keep fridge and freezer doors closed; food keeps longer if the cold stays in.",
+                "Use a torch rather than candles where possible; never leave candles unattended and keep them away from curtains and bedding.",
+                "Conserve phone battery: bright screen off, background apps closed, charger/power bank connected if you have one.",
+                "Check on neighbours who may need help, especially older people or anyone dependent on powered equipment; call 999 / 112 if someone is in immediate danger.",
+                "Avoid opening doors and windows unnecessarily in cold weather; layer clothing and move to one warm room.",
+                "If you smell gas or suspect a carbon monoxide risk from generators or camping stoves indoors, get out and call emergency services from outside."
+            ),
+            warnings = listOf(
+                "Never use a barbecue, camping stove, or generator indoors or in a garage — carbon monoxide can kill without smell or taste.",
+                "This sample checklist is not official network-operator guidance."
+            ),
+            contraindications = emptyList(),
+            keywords = listOf("power", "cut", "outage", "electricity", "blackout", "candle", "fridge", "torch", "heating")
         )
     )
 }
