@@ -7,7 +7,10 @@ import androidx.core.content.FileProvider
 import com.manicpanic82.survivor.domain.backup.IntegrityStatus
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -18,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,7 +33,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -40,9 +48,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,11 +66,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.manicpanic82.survivor.domain.ConnectivityState
 import com.manicpanic82.survivor.SurvivorApplication
 import com.manicpanic82.survivor.di.AppContainer
 import com.manicpanic82.survivor.di.LocalAppContainer
@@ -129,6 +143,8 @@ import android.content.pm.PackageManager
 import java.io.File
 import com.manicpanic82.survivor.domain.SituationState
 import com.manicpanic82.survivor.ui.theme.DangerRed
+import com.manicpanic82.survivor.ui.theme.emergencyCallRed
+import com.manicpanic82.survivor.ui.theme.warningTextColor
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -212,11 +228,67 @@ private fun SurvivorAppContent(container: AppContainer) {
     }
     val lastSelfTestAt = readinessChecks.maxOfOrNull { it.checkedAt }
     val snapshot = capability.copy(lastSelfTestAt = lastSelfTestAt)
+    // Secondary screens reached from Home keep the Home tab marked; Settings has
+    // its own top-bar route, so no primary tab is selected there.
+    val selectedTab = when (destination) {
+        Destination.EMERGENCY -> Destination.EMERGENCY
+        Destination.FIELD -> Destination.FIELD
+        Destination.DISASTER -> Destination.DISASTER
+        Destination.HOME, Destination.CONVERSATION, Destination.PREPAREDNESS -> Destination.HOME
+        Destination.SETTINGS -> null
+    }
 
     SurvivorTheme(darkTheme = settings.themeDark ?: isSystemInDarkTheme()) {
         Scaffold(
-            topBar = { TopBar(destination = destination, onNavigate = { destination = it }, onSettings = { destination = Destination.SETTINGS }) },
-            bottomBar = { EmergencyCallBar(onClick = { showCallConfirm = true }) }
+            topBar = { TopBar(onSettings = { destination = Destination.SETTINGS }) },
+            bottomBar = {
+                // Emergency Console direction: the quiet, signal-aware call strip stays
+                // persistent ABOVE the primary NavigationBar (never disabled). The Column
+                // owns the single navigation-bar inset; the strip keeps its own
+                // navigationBarsPadding for standalone use (nested insets are consumed by
+                // the parent) and NavigationBar's inset is disabled, so the two bars never
+                // double-pad. Never fillMaxSize/fillMaxHeight inside bottomBar.
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface)
+                        .navigationBarsPadding()
+                ) {
+                    EmergencyCallBar(
+                        connectivityState = connectivityState,
+                        onClick = { showCallConfirm = true },
+                    )
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        windowInsets = WindowInsets(0, 0, 0, 0),
+                    ) {
+                        NavigationBarItem(
+                            selected = selectedTab == Destination.HOME,
+                            onClick = { destination = Destination.HOME },
+                            icon = { Icon(Icons.Filled.Home, contentDescription = null) },
+                            label = { Text("Everyday") },
+                        )
+                        NavigationBarItem(
+                            selected = selectedTab == Destination.EMERGENCY,
+                            onClick = { destination = Destination.EMERGENCY },
+                            icon = { Icon(Icons.Filled.Warning, contentDescription = null) },
+                            label = { Text("Emergency") },
+                        )
+                        NavigationBarItem(
+                            selected = selectedTab == Destination.FIELD,
+                            onClick = { destination = Destination.FIELD },
+                            icon = { Icon(Icons.Filled.Place, contentDescription = null) },
+                            label = { Text("Field") },
+                        )
+                        NavigationBarItem(
+                            selected = selectedTab == Destination.DISASTER,
+                            onClick = { destination = Destination.DISASTER },
+                            icon = { Icon(Icons.Filled.Notifications, contentDescription = null) },
+                            label = { Text("Disaster") },
+                        )
+                    }
+                }
+            }
         ) { padding ->
             Box(modifier = Modifier.padding(padding).fillMaxSize()) {
                 when (destination) {
@@ -297,7 +369,10 @@ private fun SurvivorAppContent(container: AppContainer) {
                 }
             }
         }
-        if (showCallConfirm) CallConfirmDialog(onDismiss = { showCallConfirm = false })
+        if (showCallConfirm) CallConfirmDialog(
+            connectivityState = connectivityState,
+            onDismiss = { showCallConfirm = false },
+        )
     }
 }
 
@@ -305,17 +380,10 @@ private fun SurvivorAppContent(container: AppContainer) {
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun TopBar(
-    destination: Destination,
-    onNavigate: (Destination) -> Unit,
-    onSettings: () -> Unit
-) {
+private fun TopBar(onSettings: () -> Unit) {
     androidx.compose.material3.TopAppBar(
         title = { Text("The Survivor") },
         actions = {
-            TextButton(onClick = { onNavigate(Destination.HOME) }) { Text("Home") }
-            TextButton(onClick = { onNavigate(Destination.FIELD) }) { Text("Field") }
-            TextButton(onClick = { onNavigate(Destination.DISASTER) }) { Text("Disaster") }
             IconButton(
                 onClick = onSettings,
                 modifier = Modifier.semantics { contentDescription = "Open settings" }
@@ -332,59 +400,97 @@ private fun TopBar(
 // ------------------------- Emergency call bar -------------------------
 
 /**
- * Persistent bottom emergency bar. Always visible, never disabled.
+ * Persistent bottom emergency strip. Always visible, never disabled.
  * Opens a confirm dialog; Survivor never places the call itself.
+ *
+ * [connectivityState] only changes the honest second line - the strip never claims
+ * a signal it does not have, and it never claims there is no signal when unsure.
  */
 @Composable
-private fun EmergencyCallBar(onClick: () -> Unit) {
+private fun EmergencyCallBar(connectivityState: ConnectivityState, onClick: () -> Unit) {
     // NOTE: never use fillMaxSize()/fillMaxHeight() here. Scaffold measures the
     // bottomBar slot loosely (up to the full screen height), so a filling child
     // expands to cover the whole screen (regression caught on-device 2026-12-13).
-    // Wrap content height, fill only the width, keep a >=56dp tap target.
-    Button(
-        onClick = onClick,
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .heightIn(min = 56.dp)
-            .semantics(mergeDescendants = true) {
-                contentDescription = "Call emergency services, 999 or 112. Cellular signal is needed to connect."
-            },
-        shape = androidx.compose.ui.graphics.RectangleShape,
-        colors = ButtonDefaults.buttonColors(containerColor = DangerRed)
-    ) {
-        Icon(
-            imageVector = Icons.Filled.Call,
-            contentDescription = null,
-            modifier = Modifier.size(24.dp)
+    // Wrap content height, fill only the width, keep a >=48dp tap target.
+    val detail = EmergencyCallStatus.detail(connectivityState)
+    val noSignal = EmergencyCallStatus.isNoSignal(connectivityState)
+    val callRed = emergencyCallRed()
+    val detailColor = if (noSignal) warningTextColor() else MaterialTheme.colorScheme.onSurfaceVariant
+    Column(modifier = Modifier.fillMaxWidth()) {
+        // Hairline top border separates the strip from the screen content.
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant,
         )
-        Spacer(modifier = Modifier.size(8.dp))
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = "Call 999 / 112 — cellular signal needed",
-                style = MaterialTheme.typography.titleMedium,
-                textAlign = TextAlign.Center
-            )
-            Text(
-                text = "Opens your phone dialler. Survivor does not place the call.",
-                style = MaterialTheme.typography.bodySmall,
-                textAlign = TextAlign.Center
-            )
+        Surface(
+            onClick = onClick,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .navigationBarsPadding()
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "Call emergency services, 999 or 112. $detail"
+                },
+            shape = RectangleShape,
+            color = MaterialTheme.colorScheme.surface,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .border(1.dp, callRed.copy(alpha = 0.45f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Call,
+                        contentDescription = null,
+                        tint = callRed,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Call 999 / 112",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = callRed,
+                    )
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = detailColor,
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun CallConfirmDialog(onDismiss: () -> Unit) {
+private fun CallConfirmDialog(connectivityState: ConnectivityState, onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val noSignal = EmergencyCallStatus.isNoSignal(connectivityState)
+    val warningColor = warningTextColor()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Call emergency services?") },
         text = {
             Column {
                 Text("Survivor does not place the call. It opens your phone dialler so you can call 999 or 112 yourself.")
-                Spacer(Modifier.height(8.dp))
-                Text("A cellular signal is needed to connect. If there is no signal, the call will not go through — try moving to higher ground or another location.")
+                if (noSignal) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "No signal - a call may not connect. Try moving to higher ground or another location.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = warningColor,
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 Text("You can also dial 112, which may work on a different network.")
             }
@@ -441,6 +547,30 @@ private fun HomeScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Guidance-first entry (approved Emergency Console direction): "what to do
+        // now" leads the Home content, before the readiness/capability rows. The
+        // copy is the existing Emergency guidance card copy - no new survival text.
+        Card(
+            onClick = { onNavigate(Destination.EMERGENCY) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 72.dp)
+                .semantics { contentDescription = "Emergency guidance. Step-by-step help, available offline" },
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    "What to do now",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text("Emergency guidance", style = MaterialTheme.typography.titleLarge)
+                Text("Step-by-step help, available offline", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+
         Text("Offline readiness", style = MaterialTheme.typography.titleLarge)
 
         if (integrityStatus is IntegrityStatus.Corrupt) {
