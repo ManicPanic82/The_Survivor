@@ -304,8 +304,13 @@ private fun SurvivorAppContent(container: AppContainer) {
                         container = container,
                         activeSituation = activeSituation,
                         onClearCategory = { selectedEmergencyCategory = null },
-                        onCreateOrRestore = { title ->
-                            scope.launch { container.situationRepository.createOrRestore(title) }
+                        onCreateOrRestore = { title, progress ->
+                            scope.launch {
+                                when (val r = container.situationRepository.createOrRestore(title)) {
+                                    is AppResult.Success -> container.situationRepository.save(r.data.copy(progress = progress))
+                                    is AppResult.Failure -> Unit
+                                }
+                            }
                         },
                         onCheckpoint = { note, step ->
                             val id = activeSituation?.id
@@ -801,7 +806,7 @@ private fun EmergencyScreen(
     container: AppContainer? = null,
     activeSituation: Situation?,
     onClearCategory: () -> Unit,
-    onCreateOrRestore: (String) -> Unit,
+    onCreateOrRestore: (String, String) -> Unit,
     onCheckpoint: (String, Int?) -> Unit,
     onProgress: (String) -> Unit,
     onTransition: (SituationState) -> Unit,
@@ -871,8 +876,12 @@ private fun EmergencyScreen(
                 Button(
                     onClick = {
                         // Create-or-restore persisted situation on first answer; checkpoint per answer.
-                        if (answers.isEmpty()) onCreateOrRestore("Lost outdoors")
+                        // Persist the first answer's progress together with creation: the
+                        // activeSituation flow has not emitted yet at this point, so the
+                        // onProgress(...) call below would be a no-op (device gap 2026-12-13).
+                        val isFirstAnswer = answers.isEmpty()
                         answers = answers.toMutableList().apply { add(opt) }
+                        if (isFirstAnswer) onCreateOrRestore("Lost outdoors", SessionProgress.encode(stepIndex + 1, answers))
                         val started = if (session is EmergencySession.Idle) {
                             EmergencySessionMachine.reduce(session, EmergencyEvent.BeginAssessment)
                         } else session
