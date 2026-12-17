@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal fun batteryPercent(level: Int, scale: Int): Int? {
     if (level < 0 || scale <= 0) return null
@@ -39,6 +40,17 @@ class CapabilityServiceImpl(
     override val snapshot: StateFlow<CapabilitySnapshot> = _snapshot.asStateFlow()
 
     override fun refreshNow() { scope.launch { _snapshot.value = snapshotNow() } }
+
+    /**
+     * Awaitable refresh for callers that read [snapshot] immediately afterwards (startup pack
+     * install, self-test). [refreshNow] is fire-and-forget, so reading the flow right after it
+     * returns the previous (possibly seed-only) value.
+     */
+    suspend fun refresh(): CapabilitySnapshot {
+        val fresh = withContext(Dispatchers.IO) { snapshotNow() }
+        _snapshot.value = fresh
+        return fresh
+    }
 
     private fun snapshotNow(): CapabilitySnapshot {
         val now = System.currentTimeMillis()

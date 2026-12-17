@@ -92,6 +92,7 @@ import com.manicpanic82.survivor.domain.StoredReadinessCheck
 import com.manicpanic82.survivor.domain.StoredWaypoint
 import com.manicpanic82.survivor.domain.WaypointSource
 import com.manicpanic82.survivor.domain.resources.PackInstallRecord
+import com.manicpanic82.survivor.domain.resources.needsBundledSampleInstall
 import com.manicpanic82.survivor.ui.theme.SurvivorTheme
 import com.manicpanic82.survivor.domain.DeterministicAssistant
 import com.manicpanic82.survivor.domain.DeterministicSearch
@@ -211,8 +212,6 @@ private fun SurvivorAppContent(container: AppContainer) {
         .collectAsState(initial = null)
     var packsSizeBytes by remember { mutableStateOf(0L) }
     LaunchedEffect(Unit) {
-        container.capabilityService.refreshNow()
-        container.refreshCapabilityRegistry()
         container.ensureKnowledgeSeeded()
         packsSizeBytes = container.packsDirSizeBytes()
         // The DB seed installs an ACTIVE knowledge_packs row with no file/checksum;
@@ -220,11 +219,16 @@ private fun SurvivorAppContent(container: AppContainer) {
         // file-backed ACTIVE record already exists. Without this the file pack
         // never installs on first run (device evidence 2026-12-13: packs = 0 bytes,
         // Settings contradicted Home capability state).
-        val activePack = container.packRepository.active(AppContainer.SAMPLE_PACK_ID)
-        if (activePack == null || activePack.sha256 == null || activePack.installedPath == null) {
+        if (container.packRepository.active(AppContainer.SAMPLE_PACK_ID).needsBundledSampleInstall()) {
             container.installBundledSamplePack()
             packsSizeBytes = container.packsDirSizeBytes()
         }
+        // Refresh only AFTER seed/install: refreshNow() is async and the snapshot is
+        // what Home displays. Refreshing first left a fresh install showing the seed
+        // row ("v0.1.0") while Settings already showed the installed file pack
+        // ("v0.1.0-sample"), on both debug and release (device evidence 2026-12-17).
+        container.capabilityService.refresh()
+        container.refreshCapabilityRegistry()
     }
     val lastSelfTestAt = readinessChecks.maxOfOrNull { it.checkedAt }
     val snapshot = capability.copy(lastSelfTestAt = lastSelfTestAt)
@@ -659,10 +663,11 @@ private fun HomeScreen(
             style = MaterialTheme.typography.bodyMedium
         )
         Button(onClick = {
-            container.capabilityService.refreshNow()
             scope.launch {
                 val now = System.currentTimeMillis()
-                val fresh = container.capabilityService.snapshot.value.copy(lastSelfTestAt = now)
+                // Await the refresh: reading snapshot.value right after refreshNow()
+                // would persist the pre-refresh state as the self-test result.
+                val fresh = container.capabilityService.refresh().copy(lastSelfTestAt = now)
                 val freshReport = ReadinessCalculator.calculate(fresh)
                 container.readinessRepository.saveAll(freshReport.rows.map { row ->
                     StoredReadinessCheck(row.resourceKey, ReadinessCheckStatus.valueOf(row.status.name), row.detail, now)
