@@ -41,6 +41,13 @@ data class PackInstallRecord(
     val failureReason: String? = null,
 )
 
+/**
+ * A missing ACTIVE record, or one with no sha256/installedPath, is only the DB seed (or nothing):
+ * the bundled sample file pack still has to be installed and the seed row demoted.
+ */
+fun PackInstallRecord?.needsBundledSampleInstall(): Boolean =
+    this == null || sha256 == null || installedPath == null
+
 data class SyncItem(
     val idempotencyKey: String,
     val entityType: String,
