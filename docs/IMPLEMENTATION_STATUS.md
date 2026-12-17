@@ -86,3 +86,21 @@ Stage-6 note (2026-12-13, uncommitted): Phase 13 code-level hardening + deferred
 Device-validation note (2026-12-13, emulator-5554 = SM-G998B profile, Android 13 / API 33, x86_64, 320dpi; screenshots/hierarchy under the run's temp evidence dir, not committed): on-device smoke journeys all passed with zero `FATAL EXCEPTION` in logcat — Home readiness + self-test persistence, Emergency SAMPLE guidance (Bleeding), Field compass (live 314–315° NW, HIGH accuracy from emulator sensor) + one-off GPS fix (±1 m, GPS provider, GOOD, after in-app rationale + system grant), Conversation deterministic offline reply with SAMPLE/no-model labelling and sources, Preparedness/Disaster/Settings screens, backup export (`survivor-backup-20261213-*.json`, sessions/messages counted), airplane mode ON journey (conversation + guidance fully usable offline), and force-stop/relaunch persistence (self-test timestamp, capability state, daylight calculation from saved fix, and messages all survived process death). Portrait (1080x2400@320dpi) and narrow 360dp (720x1600@320dpi) layouts render without clipping (TopBar title wraps at 360dp — cosmetic only). Instrumented `MigrationV1ToV2Test` now RUNS and PASSES via `connectedDebugAndroidTest` on API 33 (schemas packaged into test assets via the androidTest sourceSet — see build.gradle.kts). Defects found on-device and fixed in this pass: (1) emergency call bar used `fillMaxSize()` inside Scaffold's bottomBar slot and expanded over the whole screen — now wrap-content height, full width, `navigationBarsPadding`, merged semantics; (2) sample-pack state inconsistency — the DB-seeded pack row (`0.1.0`, no file/checksum) shadowed the file-pack install, so Settings showed "Not installed yet" (exact-version query) while Home reported the pack verified and packs storage stayed 0 bytes; fixed by latest-record ACTIVE-first pack-state query, startup installation of the bundled file pack unless a file-backed ACTIVE record exists, honest seeded-row wording, and insert-only-if-absent seeding. Fresh-install first run re-verified after the fix (3 of 7 ready, pack ACTIVE `v0.1.0-sample` SHA-256-verified, 1322 bytes); upgrade-with-data install also verified (entries/messages intact after installer demote). Raw epoch-millis user-facing timestamps replaced with formatted local dates. Physical phone (CPH2307, Android 15) disconnected from USB before install completed — physical-device matrix (real GPS/compass/camera/mic/Bluetooth, reboot, low-battery/thermal) remains pending; spikes S1–S5 remain deferred (see SPIKES.md device-evidence note).
 
 Accessibility pass 2026-12-15 (BlueStacks, SM-G998B profile, Android 13, font_scale 2.0): Home/Emergency/Field render without clipped or overlapping text, all content reachable by scroll, bottom call strip and NavigationBar fully visible and tappable (also spot-checked in portrait and the call dialog); no fix needed, font scale restored to 1.0. Residual risk: exact 360dp width could not be forced on BlueStacks.
+
+## Decision defaults adopted 2026-12-17 (owner delegated)
+
+The owner delegated the open decisions; these defaults are now adopted:
+
+| ID | Decision |
+|---|---|
+| D1 | UK-first: 999 primary, 112 secondary |
+| D2 | Brand: Emergency Console graphite + danger-red emergency language |
+| D3 | Theme: follow system light/dark in v1; sunlight/night-red modes deferred |
+| D4 | Locale: en-GB only in Phase 1 |
+| D5 | Location: platform LocationManager (no Google Play Services dependency); no forced haptics in v1 |
+| D6 | Packs: bundled sample pack only; no automatic download of large packs |
+| D7 | Form factors: phone-only Phase 1 (portrait and 360dp verified); tablet/foldable later |
+| D10 | LICENSE: proprietary / all rights reserved until a public-release decision |
+| D9 | Representative device class: API 29+ mid-range phone; concrete devices/budgets still needed for spikes S1-S5 |
+
+Expert medical review of SAMPLE content, map/model licences and pack-signing key custody remain external gates.
