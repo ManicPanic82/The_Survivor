@@ -4,7 +4,14 @@ enum class PackType { KNOWLEDGE, MODEL, MAP, ROUTING, SPEECH, RESOURCE }
 enum class SignatureStatus { UNVERIFIED, VERIFIED, INVALID }
 enum class PackState { DOWNLOADING, VERIFYING, INSTALLED, ACTIVE, SUPERSEDED, CORRUPT, INCOMPATIBLE, STAGED }
 
-/** Manifest per ROADMAP §9 / plan §4. signatureStatus=UNVERIFIED until D6b signing closes. */
+/**
+ * Manifest per ROADMAP §9 / plan §4.
+ *
+ * [signature] is the optional Base64 DER ECDSA P-256 (SHA256withECDSA) signature over
+ * [PackSigning.canonicalBytes]. It is an input only: the effective [SignatureStatus] is
+ * computed by `PackSignatureVerifier` at install time and persisted on [PackInstallRecord],
+ * never trusted from the manifest itself. Unsigned manifests stay UNVERIFIED (checksum-only).
+ */
 data class PackManifest(
     val id: String,
     val version: String,
@@ -17,7 +24,7 @@ data class PackManifest(
     val sha256: String? = null,
     val requiredStorageBytes: Long = sizeBytes,
     val dependencies: List<String> = emptyList(),
-    val signatureStatus: SignatureStatus = SignatureStatus.UNVERIFIED,
+    val signature: String? = null,
 )
 
 data class PackInstallRecord(

@@ -15,12 +15,13 @@ A native-Android rebuild (committed through Stage 5 at `3768593`; Stage 6 harden
 ### What exists now (Stage 6 tree)
 
 - App shell (Home/Emergency/Field/Conversation/Disaster/Preparedness/Settings) with persistent Emergency call bar (ACTION_DIAL, never places calls).
-- Room persistence (schema v2) + DataStore settings: situations, tasks, conversations, waypoints, contacts, preparedness; explicit `Migration(1,2)`, no destructive fallback.
+- Room persistence (schema v4) + DataStore settings: situations, tasks, conversations, waypoints, contacts, preparedness; explicit migrations (1→2 nearby queue, 2→3 situation progress, 3→4 pack signature status), no destructive fallback.
 - Deterministic guidance + SAMPLE knowledge pack (keyword search over stored rows; FTS deferred, spike S5); resident-intelligence ports with deterministic fallback (real model deferred, spike S1).
 - Readiness self-test and power profiles; Field GPS/compass with straight-line bearing only (maps/routing provider deferred, spike S2).
 - Preparedness checklists/inventory, training lessons, opt-in daily reminders, emergency contacts.
 - CameraX local photo capture (stored on-device, never uploaded); platform speech adapters with honest availability (local speech engine deferred, spike S3).
-- Nearby message protocol with a **durable** on-device queue (Room v2) — prototype only: no radio transport, nothing is sent anywhere (spike S4).
+- Nearby message protocol with a **durable** on-device queue (Room) - prototype only: no radio transport, nothing is sent anywhere (spike S4).
+- Pack signing (D6b): ECDSA P-256 manifest signatures verified at install (VERIFIED / rejected INVALID / UNVERIFIED when unsigned); private key is kept outside the repository ([docs/PACK_SIGNING.md](docs/PACK_SIGNING.md)).
 - Offline backup export/import (JSON file in `filesDir/exports`, share via OS, SAF import with fresh ids), startup database integrity check, minified unsigned release build configuration.
 
 ## Build
@@ -42,7 +43,8 @@ cd android
 | [docs/SAFETY_SPECIFICATION.md](docs/SAFETY_SPECIFICATION.md) | Safety rules, supervisor semantics, non-goals |
 | [docs/PRIVACY_AND_DATA.md](docs/PRIVACY_AND_DATA.md) | Local-first data, permissions, logging exclusions |
 | [docs/TEST_STRATEGY.md](docs/TEST_STRATEGY.md) | Offline test matrix, suites, physical-device gate |
-| [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) | Phase/milestone tracker, decision log (D1–D12, Q0) |
+| [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) | Phase/milestone tracker, decision log (D1-D12, Q0) |
+| [docs/PACK_SIGNING.md](docs/PACK_SIGNING.md) | Pack-signing key generation, custody, signing and rotation (D6b) |
 | [docs/ADR/](docs/ADR/) | Architecture decision records |
 | [docs/scenarios/lost-person.md](docs/scenarios/lost-person.md) | First vertical-slice acceptance script |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Branch/PR flow, definition of done |

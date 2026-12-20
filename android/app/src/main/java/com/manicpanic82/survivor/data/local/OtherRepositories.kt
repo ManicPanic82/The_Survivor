@@ -42,23 +42,29 @@ class PackRepositoryImpl(private val db: SurvivorDatabase) : PackRepositoryPort 
     private fun KnowledgePackEntity.toDomain() = PackInstallRecord(
         packId, version, PackType.KNOWLEDGE, runCatching { PackState.valueOf(state) }.getOrDefault(PackState.INSTALLED),
         source, licence, sha256, sizeBytes, region, minAppVersion, installedPath, createdAt, updatedAt,
-        lastValidatedAt, reviewedAt, expiresAt, SignatureStatus.UNVERIFIED, failureReason,
+        lastValidatedAt, reviewedAt, expiresAt, signatureStatusOf(signatureStatus), failureReason,
     )
     private fun ResourcePackEntity.toDomain() = PackInstallRecord(
         packId, version, runCatching { PackType.valueOf(type) }.getOrDefault(PackType.RESOURCE),
         runCatching { PackState.valueOf(state) }.getOrDefault(PackState.INSTALLED), source, licence, sha256, sizeBytes,
         coverage, minAppVersion, installedPath, createdAt, updatedAt, lastValidatedAt, null, null,
-        SignatureStatus.UNVERIFIED, failureReason,
+        signatureStatusOf(signatureStatus), failureReason,
     )
     private fun PackInstallRecord.toKnowledgeEntity() = KnowledgePackEntity(
         packId, version, state.name, source, licence, sha256, sizeBytes, region, minAppVersion,
         reviewedAt, expiresAt, installedPath, lastValidatedAt, createdAt, updatedAt, failureReason,
+        signatureStatus = signatureStatus.name,
     )
     private fun PackInstallRecord.toResourceEntity() = ResourcePackEntity(
         packId, version, type.name, state.name, region, source, licence, sha256, sizeBytes, minAppVersion,
         dependenciesJson = "[]", installedPath = installedPath, lastValidatedAt = lastValidatedAt,
         createdAt = createdAt, updatedAt = updatedAt, failureReason = failureReason,
+        signatureStatus = signatureStatus.name,
     )
+
+    private fun signatureStatusOf(raw: String?): SignatureStatus =
+        runCatching { SignatureStatus.valueOf(raw ?: SignatureStatus.UNVERIFIED.name) }
+            .getOrDefault(SignatureStatus.UNVERIFIED)
 }
 
 class SyncQueueRepositoryImpl(private val db: SurvivorDatabase) : SyncQueuePort {

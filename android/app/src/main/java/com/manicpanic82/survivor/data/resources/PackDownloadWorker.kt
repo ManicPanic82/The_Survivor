@@ -33,7 +33,7 @@ class PackDownloadWorker(context: Context, params: WorkerParameters) : Coroutine
                 id = packId, version = version, type = PackType.KNOWLEDGE, region = inputData.getString(KEY_REGION),
                 minAppVersion = inputData.getString(KEY_MIN_APP) ?: "0.1.0",
                 sizeBytes = dest.length(), source = url, licence = inputData.getString(KEY_LICENCE) ?: "unknown",
-                sha256 = sha, requiredStorageBytes = dest.length(),
+                sha256 = sha, requiredStorageBytes = dest.length(), signature = inputData.getString(KEY_SIGNATURE),
             )
             when (container.packInstaller.installFromStaged(manifest)) {
                 is com.manicpanic82.survivor.domain.AppResult.Success -> Result.success(
@@ -48,7 +48,7 @@ class PackDownloadWorker(context: Context, params: WorkerParameters) : Coroutine
     companion object {
         const val KEY_URL = "url"; const val KEY_PACK_ID = "packId"; const val KEY_VERSION = "version"
         const val KEY_SHA = "sha256"; const val KEY_ETAG = "etag"; const val KEY_REGION = "region"
-        const val KEY_MIN_APP = "minAppVersion"; const val KEY_LICENCE = "licence"
+        const val KEY_MIN_APP = "minAppVersion"; const val KEY_LICENCE = "licence"; const val KEY_SIGNATURE = "signature"
         fun uniqueName(packId: String, version: String) = "pack-$packId-$version"
     }
 }
@@ -65,6 +65,7 @@ fun enqueuePackDownload(
         .putString(PackDownloadWorker.KEY_REGION, manifest.region)
         .putString(PackDownloadWorker.KEY_MIN_APP, manifest.minAppVersion)
         .putString(PackDownloadWorker.KEY_LICENCE, manifest.licence)
+        .putString(PackDownloadWorker.KEY_SIGNATURE, manifest.signature)
         .build()
     val constraints = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
     val request = OneTimeWorkRequestBuilder<PackDownloadWorker>()

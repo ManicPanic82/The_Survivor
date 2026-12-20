@@ -32,7 +32,7 @@ Any screen that works online but silently breaks offline is a defect, not a foll
 
 ## Never commit
 
-- Secrets, signing keys or keystores (`local.properties`, `keystore.properties`, `*.keystore`, `*.jks`) — CI has a guard step for this.
+- Secrets, signing keys or keystores (`local.properties`, `keystore.properties`, `*.keystore`, `*.jks`, pack-signing private keys such as `pack-signing-private.pem` / `.survivor-pack-signing/`) — CI has a guard step for this. Pack-signing custody is in [docs/PACK_SIGNING.md](docs/PACK_SIGNING.md).
 - Model weights, map data or knowledge-pack binaries. Packs are downloadable, integrity-checked artifacts, never git blobs.
 
 ## Testing before merge

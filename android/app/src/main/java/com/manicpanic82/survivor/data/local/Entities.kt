@@ -84,6 +84,7 @@ data class KnowledgePackEntity(
     val createdAt: Long,
     val updatedAt: Long,
     val failureReason: String? = null,
+    val signatureStatus: String? = null,
 )
 
 @Entity(
@@ -130,6 +131,7 @@ data class ResourcePackEntity(
     val createdAt: Long,
     val updatedAt: Long,
     val failureReason: String? = null,
+    val signatureStatus: String? = null,
 )
 
 @Entity(tableName = "waypoints")

@@ -92,6 +92,7 @@ import com.manicpanic82.survivor.domain.StoredReadinessCheck
 import com.manicpanic82.survivor.domain.StoredWaypoint
 import com.manicpanic82.survivor.domain.WaypointSource
 import com.manicpanic82.survivor.domain.resources.PackInstallRecord
+import com.manicpanic82.survivor.domain.resources.SignatureStatus
 import com.manicpanic82.survivor.domain.resources.needsBundledSampleInstall
 import com.manicpanic82.survivor.ui.theme.SurvivorTheme
 import com.manicpanic82.survivor.domain.DeterministicAssistant
@@ -1990,6 +1991,12 @@ private fun DisasterStatusScreen(
 
 // ------------------------- Settings -------------------------
 
+private fun signatureLabel(status: SignatureStatus): String = when (status) {
+    SignatureStatus.VERIFIED -> "signature VERIFIED"
+    SignatureStatus.INVALID -> "signature INVALID"
+    SignatureStatus.UNVERIFIED -> "unsigned (checksum-only)"
+}
+
 @Composable
 private fun SettingsScreen(
     container: AppContainer,
@@ -2105,7 +2112,7 @@ private fun SettingsScreen(
                 Text("SAMPLE knowledge pack", style = MaterialTheme.typography.titleMedium)
                 Text(
                     if (samplePack == null) "Not installed yet."
-                    else "State: ${samplePack.state.name} · v${samplePack.version} · ${samplePack.signatureStatus.name} (checksum-only until signing closes) · ${samplePack.failureReason ?: if (samplePack.sha256 != null) "verified by SHA-256" else "bundled seed, no file checksum recorded"}",
+                    else "State: ${samplePack.state.name} · v${samplePack.version} · ${signatureLabel(samplePack.signatureStatus)} · ${samplePack.failureReason ?: if (samplePack.sha256 != null) "verified by SHA-256" else "bundled seed, no file checksum recorded"}",
                     style = MaterialTheme.typography.bodyLarge)
                 packStatus?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 Button(onClick = { packStatus = "Verifying bundled sample pack…"; onVerifySamplePack() },

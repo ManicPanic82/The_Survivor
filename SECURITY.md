@@ -17,7 +17,7 @@ Operational logging, if it ever leaves the device, is content-free by design: op
 
 ## Resource-pack integrity
 
-Downloadable packs (models, knowledge, maps) are staged, checksum-verified and only then atomically activated; a corrupt or incompatible pack is quarantined and never served. Pack signing strategy is tracked in ADR-0004 (signing-key custody currently **OPEN**, decision D6b): until signing closes, packs carry `signatureStatus=UNVERIFIED` and verification rests on SHA-256 checksums plus version/compatibility manifests.
+Downloadable packs (models, knowledge, maps) are staged, checksum-verified and only then atomically activated; a corrupt or incompatible pack is quarantined and never served. **Pack signing (D6b, delegated 2026-12-20):** manifests carry an optional ECDSA P-256 (`SHA256withECDSA`) signature over a fixed canonical form of identity, content digest, region, minimum app version and size. The installer verifies it against one project-controlled public key embedded in the app: a valid signature records `VERIFIED`, an invalid one is rejected as `INVALID` and never activated, and an unsigned pack keeps the legacy `UNVERIFIED` checksum-only path. Custody, backup and rotation of the private key (kept outside the repository) are in [docs/PACK_SIGNING.md](docs/PACK_SIGNING.md). Signing does not protect against a modified APK (the trusted key ships inside it) and offline devices cannot check revocation.
 
 ## Backup files and integrity check (Stage 6)
 

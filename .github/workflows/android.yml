@@ -29,8 +29,8 @@ jobs:
       - name: Secrets guard
         working-directory: ${{ github.workspace }}
         run: |
-          if git ls-files | grep -E 'local\.properties|\.keystore$|\.jks$|keystore\.properties$'; then
-            echo "::error::Forbidden tracked secret file (local.properties / keystore) found"
+          if git ls-files | grep -E 'local\.properties|\.keystore$|\.jks$|keystore\.properties$|pack-signing-private\.pem$|^\.survivor-pack-signing/'; then
+            echo "::error::Forbidden tracked secret file (local.properties / keystore / pack-signing private key) found"
             exit 1
           fi
           echo "OK: no secrets tracked"

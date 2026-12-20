@@ -4,6 +4,10 @@ keystore.properties
 *.keystore
 *.jks
 
+# Pack-signing private key (D6b): lives outside the repo by default; never commit
+.survivor-pack-signing/
+pack-signing-private.pem
+
 # Gradle / build outputs
 .gradle/
 **/build/
