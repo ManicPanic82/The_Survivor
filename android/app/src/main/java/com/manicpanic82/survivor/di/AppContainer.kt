@@ -35,10 +35,14 @@ import com.manicpanic82.survivor.domain.environment.CachedOnlyWeatherProvider
 import com.manicpanic82.survivor.domain.navigation.BearingOnlyRoutingEngine
 import com.manicpanic82.survivor.domain.navigation.NoMapDataProvider
 import com.manicpanic82.survivor.data.resources.HttpPackDownloader
+import com.manicpanic82.survivor.data.resources.IntegrityVerifier
 import com.manicpanic82.survivor.data.resources.PackDownloader
 import com.manicpanic82.survivor.data.resources.PackInstaller
+import com.manicpanic82.survivor.domain.AppResult
 import com.manicpanic82.survivor.domain.CapabilityId
 import com.manicpanic82.survivor.domain.CapabilityState
+import com.manicpanic82.survivor.domain.DomainError
+import com.manicpanic82.survivor.domain.resources.BundledPack
 import com.manicpanic82.survivor.domain.intelligence.BuiltInTools
 import com.manicpanic82.survivor.domain.intelligence.CapabilityRegistryImpl
 import com.manicpanic82.survivor.domain.intelligence.DeterministicModelProvider
@@ -168,17 +172,16 @@ class AppContainer(context: Context) {
 
     fun packsDirSizeBytes(): Long = packsRoot.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 
-    /** Bundled-sample install (offline-deterministic): copy asset to staging, verify sha+size via installer. */
-    suspend fun installBundledSamplePack(): com.manicpanic82.survivor.domain.AppResult<Unit> {
-        val bytes = appContext.assets.open("sample-knowledge.txt").use { it.readBytes() }
-        val sha = com.manicpanic82.survivor.data.resources.IntegrityVerifier.sha256(bytes)
-        val manifest = com.manicpanic82.survivor.domain.resources.PackManifest(
-            id = SAMPLE_PACK_ID, version = SAMPLE_PACK_VERSION,
-            type = com.manicpanic82.survivor.domain.resources.PackType.KNOWLEDGE,
-            region = "UK", minAppVersion = "0.1.0", sizeBytes = bytes.size.toLong(),
-            source = "bundled-asset:sample-knowledge.txt", licence = "SAMPLE — unreviewed, project-authored placeholder",
-            sha256 = sha, requiredStorageBytes = bytes.size.toLong(),
-        )
+    /** Bundled-sample install (offline-deterministic): copy asset to staging, verify sha+size+signature via installer. */
+    suspend fun installBundledSamplePack(): AppResult<Unit> {
+        val manifest = BundledPack.SAMPLE_PACK_MANIFEST
+        val bytes = appContext.assets.open(BundledPack.SAMPLE_PACK_ASSET).use { it.readBytes() }
+        // The manifest is signed, so the asset must match it exactly before staging.
+        if (bytes.size.toLong() != manifest.sizeBytes ||
+            !IntegrityVerifier.hashesEqual(manifest.sha256, IntegrityVerifier.sha256(bytes))
+        ) {
+            return AppResult.Failure(DomainError.CorruptResource)
+        }
         val staging = packInstaller.stagingDir(manifest.id, manifest.version)
         staging.mkdirs()
         java.io.File(staging, "payload.bin").writeBytes(bytes)
@@ -186,8 +189,8 @@ class AppContainer(context: Context) {
     }
 
     companion object {
-        const val SAMPLE_PACK_ID = "sample-knowledge"
-        const val SAMPLE_PACK_VERSION = "0.1.0-sample"
+        const val SAMPLE_PACK_ID = BundledPack.SAMPLE_PACK_ID
+        const val SAMPLE_PACK_VERSION = BundledPack.SAMPLE_PACK_VERSION
     }
 }
 

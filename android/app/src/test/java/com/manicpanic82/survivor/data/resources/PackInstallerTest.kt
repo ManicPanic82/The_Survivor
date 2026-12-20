@@ -1,37 +1,21 @@
 package com.manicpanic82.survivor.data.resources
 
 import com.manicpanic82.survivor.domain.AppResult
-import com.manicpanic82.survivor.domain.PackRepositoryPort
-import com.manicpanic82.survivor.domain.resources.PackInstallRecord
 import com.manicpanic82.survivor.domain.resources.PackManifest
+import com.manicpanic82.survivor.domain.resources.PackSigningTestSupport
 import com.manicpanic82.survivor.domain.resources.PackState
 import com.manicpanic82.survivor.domain.resources.PackType
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.map
+import com.manicpanic82.survivor.domain.resources.SignatureStatus
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-private class FakePackRepo : PackRepositoryPort {
-    val records = MutableStateFlow<List<PackInstallRecord>>(emptyList())
-    override fun packState(packId: String, version: String): Flow<PackInstallRecord?> =
-        records.map { list -> list.lastOrNull { it.packId == packId && it.version == version } }
-    override suspend fun record(record: PackInstallRecord): AppResult<Unit> {
-        records.value = records.value.filterNot { it.packId == record.packId && it.version == record.version } + record
-        return AppResult.Success(Unit)
-    }
-    override suspend fun active(packId: String): PackInstallRecord? =
-        records.value.lastOrNull { it.packId == packId && it.state == PackState.ACTIVE }
-    override suspend fun all(): List<PackInstallRecord> = records.value
-}
-
 class PackInstallerTest {
-    private fun manifest(version: String, payload: ByteArray, sha: String? = IntegrityVerifier.sha256(payload)) =
+    private fun manifest(version: String, payload: ByteArray, sha: String? = IntegrityVerifier.sha256(payload), signature: String? = null) =
         PackManifest("test-pack", version, PackType.KNOWLEDGE, "UK", "0.1.0", payload.size.toLong(),
-            "test", "test-licence", sha256 = sha, requiredStorageBytes = payload.size.toLong())
+            "test", "test-licence", sha256 = sha, requiredStorageBytes = payload.size.toLong(), signature = signature)
 
     private fun stage(installer: PackInstaller, version: String, payload: ByteArray) {
         val dir = installer.stagingDir("test-pack", version); dir.mkdirs()
@@ -90,6 +74,73 @@ class PackInstallerTest {
         val result = installer.installFromStaged(manifest("1", "data".toByteArray()))
         assertTrue(result is AppResult.Failure)
         assertEquals(null, repo.active("test-pack"))
+        root.deleteRecursively()
+    }
+
+    @Test fun `unsigned pack still installs as UNVERIFIED`(): Unit = runBlocking {
+        val root = createTempDir(); val repo = FakePackRepo()
+        val installer = PackInstaller(root, repo)
+        val payload = "unsigned".toByteArray()
+        stage(installer, "1", payload)
+        assertTrue(installer.installFromStaged(manifest("1", payload)) is AppResult.Success)
+        assertEquals(SignatureStatus.UNVERIFIED, repo.active("test-pack")?.signatureStatus)
+        root.deleteRecursively()
+    }
+
+    @Test fun `validly signed pack installs as VERIFIED`(): Unit = runBlocking {
+        val root = createTempDir(); val repo = FakePackRepo()
+        val pair = PackSigningTestSupport.keyPair()
+        val installer = PackInstaller(
+            root, repo,
+            trustedPackPublicKeyBase64 = PackSigningTestSupport.publicKeyBase64(pair),
+        )
+        val payload = "signed-payload".toByteArray()
+        stage(installer, "1", payload)
+        val signed = PackSigningTestSupport.signed(manifest("1", payload), pair)
+        assertTrue(installer.installFromStaged(signed) is AppResult.Success)
+        assertEquals(SignatureStatus.VERIFIED, repo.active("test-pack")?.signatureStatus)
+        root.deleteRecursively()
+    }
+
+    @Test fun `bad signature is rejected and recorded INVALID`(): Unit = runBlocking {
+        val root = createTempDir(); val repo = FakePackRepo()
+        val signingPair = PackSigningTestSupport.keyPair()
+        val otherPair = PackSigningTestSupport.keyPair()
+        val installer = PackInstaller(
+            root, repo,
+            trustedPackPublicKeyBase64 = PackSigningTestSupport.publicKeyBase64(otherPair),
+        )
+        val payload = "signed-payload".toByteArray()
+        stage(installer, "1", payload)
+        val signed = PackSigningTestSupport.signed(manifest("1", payload), signingPair)
+        val result = installer.installFromStaged(signed)
+        assertTrue(result is AppResult.Failure)
+        assertEquals(null, repo.active("test-pack"))
+        val record = repo.all().first { it.version == "1" }
+        assertEquals(PackState.CORRUPT, record.state)
+        assertEquals(SignatureStatus.INVALID, record.signatureStatus)
+        assertEquals("Pack signature INVALID", record.failureReason)
+        assertTrue(!installer.activeDir("test-pack", "1").exists())
+        root.deleteRecursively()
+    }
+
+    @Test fun `signature covering different content is rejected`(): Unit = runBlocking {
+        val root = createTempDir(); val repo = FakePackRepo()
+        val pair = PackSigningTestSupport.keyPair()
+        val installer = PackInstaller(
+            root, repo,
+            trustedPackPublicKeyBase64 = PackSigningTestSupport.publicKeyBase64(pair),
+        )
+        val signedPayload = "signed".toByteArray()
+        val swappedPayload = "swapped".toByteArray()
+        val signed = PackSigningTestSupport.signed(manifest("1", signedPayload), pair)
+        stage(installer, "1", swappedPayload)
+        // Manifest digest matches the swapped payload, but the signature was made over another digest.
+        val swapped = signed.copy(sha256 = IntegrityVerifier.sha256(swappedPayload), sizeBytes = swappedPayload.size.toLong())
+        val result = installer.installFromStaged(swapped)
+        assertTrue(result is AppResult.Failure)
+        assertEquals(null, repo.active("test-pack"))
+        assertEquals(SignatureStatus.INVALID, repo.all().first { it.version == "1" }.signatureStatus)
         root.deleteRecursively()
     }
 }

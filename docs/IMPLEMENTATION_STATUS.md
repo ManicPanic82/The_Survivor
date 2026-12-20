@@ -8,7 +8,7 @@ Roadmap coverage tracker (ROADMAP §§6/13). A phase/milestone counts complete o
 |---|---|---|---|
 | 0 | M0 | Product definition, offline contract, engineering controls, CI | **In progress** — docs/hygiene/CI landed 2026-12-13; Android scaffold in `android/` is the next stage (parallel workstream) |
 | 1 | M1 | Resilient Android shell (Everyday/Emergency/Field/DisasterStatus) | **Stage 1 landed 2026-12-13** (`3b914dc`) — shell + deterministic domain, 26 tests, lint 0 errors |
-| 2 | M2 | Local data + resource-pack manager | **Stage 2 implemented 2026-12-13 (uncommitted, pending main-agent verification)** — Room v1 (`exportSchema=true`, schemas committed), DataStore settings, repositories, pack installer/downloader/WorkManager, connectivity/capability/location platform adapters; 42 JVM tests pass, lint 0 errors, clean assembleDebug green. Physical-device/offline/reboot gates still pending (no emulator/device in this stage) |
+| 2 | M2 | Local data + resource-pack manager | **Stage 2 implemented 2026-12-13 (uncommitted, pending main-agent verification)** - Room v1 (`exportSchema=true`, schemas committed), DataStore settings, repositories, pack installer/downloader/WorkManager, connectivity/capability/location platform adapters; 42 JVM tests pass, lint 0 errors, clean assembleDebug green. Physical-device/offline/reboot gates still pending (no emulator/device in this stage). **Pack signing (D6b) added 2026-12-20**: manifests carry an optional ECDSA P-256 signature, the installer verifies it against one embedded project key (VERIFIED / INVALID-rejected / UNVERIFIED-unsigned), and the result is persisted (Room v4) - see [PACK_SIGNING.md](PACK_SIGNING.md) |
 | - | Slice | First vertical slice (§16 lost-person; late M2, separately gated) | **In progress 2026-12-13** - flow implemented and driven on emulator + physical device; ACTIVE situation and answer/step progress persist in Room v3 (PR #5, process-death resume verified on emulator **and** CPH2307). Acceptance script is partial: see `docs/scenarios/lost-person-run-2026-12-13.md` - reboot pass (owner PIN) still pending |
 | 3 | M3 | Resident local intelligence (on-device model + deterministic fallback) | **Stage 3 implemented 2026-12-13 (uncommitted, pending main-agent verification)** — provider-neutral `LocalModelProvider` port + `NoModelProvider`/`DeterministicModelProvider`/`FakeModelProvider`, deterministic `IntentClassifier` + `SpecialistRouter`, `CapabilityRegistryImpl`, validated `ToolPipeline` (schema -> confirmation -> supervisor veto -> provenance) with read-only built-in tools; JVM tests green (see test count below). Real on-device engine **deferred to spike S1** — no device benchmarks yet (D9 open) |
 | 4 | M4 | Safety supervisor + emergency workflows | **Stage 3 implemented 2026-12-13 (uncommitted)** — pure `EmergencySession` state machine (assessing/presenting/paused/closed, pause preserves answers, invalid transitions ignored), `SafetySupervisor` tool veto, escalation-first Bleeding screen (call 999/112 banner before steps, SAMPLE chip). Expert review of procedures still pending |
@@ -30,7 +30,7 @@ Sensor/provider-dependent phases (M3 model, M6 maps/routing, M8 comms, M10 voice
 |---|---|
 | 0 Foundation/CI | **Implemented v1** (docs, contracts, CI incl. offline-architecture gate) |
 | 1 Shell | **Implemented v1** |
-| 2 Local data/resources | **Implemented v1** (Room v2 after Stage 6, backup export/import; device gates pending) |
+| 2 Local data/resources | **Implemented v1** (Room v4: durable nearby queue + situation progress + pack signature status; backup export/import; pack signing D6b; device gates pending) |
 | 3 Resident intelligence | **Implemented-prototype-gated** - deterministic fallback shipped; real model engine gated by spike S1 (no device) |
 | 4 Safety/emergency | **Implemented v1** in code; content approval still needs qualified expert review |
 | 5 Knowledge engine | **Implemented-prototype-gated** - SAMPLE corpus + keyword scoring; real FTS gated by spike S5; procedures unreviewed SAMPLE |
@@ -43,7 +43,7 @@ Sensor/provider-dependent phases (M3 model, M6 maps/routing, M8 comms, M10 voice
 | 12 Environment | **Implemented v1** minimal (calculated daylight + cached-only weather ports) |
 | 13 Hardening/release | **Code-level hardening done (Stage 6)**; release acceptance **blocked-external** (below) |
 
-**Blocked-external:** physical-device validation matrix (all phases, esp. P13; emulator validation done 2026-12-13 — see device-validation note), medical/emergency expert review and content approval (P4/P5 procedures), map/model licences and pack signing keys, release signing keystore, LICENSE decision (D10). None of these can be closed by code alone; none is waived by the passing JVM/lint/build/emulator evidence in this tree.
+**Blocked-external:** physical-device validation matrix (all phases, esp. P13; emulator validation done 2026-12-13 — see device-validation note), medical/emergency expert review and content approval (P4/P5 procedures), map/model licences and pack-signing private-key custody/backup (the key itself now exists outside the repo, D6b delegated), release signing keystore, LICENSE decision (D10). None of these can be closed by code alone; none is waived by the passing JVM/lint/build/emulator evidence in this tree.
 
 ## Decisions and open questions
 
@@ -65,7 +65,7 @@ Copied from plan §11 (2026-12-12). **Provisional defaults dated 2026-12-13, pen
 | D12 | Crash reporting | **None in M0–M2**; opt-in scrubbed design deferred to Phase 13 / ADR-0009 |
 | Q0 | Confirm sibling `Survival/…yaml` is a different project, do not merge | Open — confirm before any data seeding |
 | — | Distribution: Google Play AAB vs sideload APK (or both) | ⚠ **Undecided (2026-12-13)** — blocks signing/targetSdk finalisation |
-| — | Pack signing-key custody/rotation (D6b, ADR-0004) | **OPEN** |
+| — | Pack signing-key custody/rotation (D6b, ADR-0004) | ✅ **Delegated + implemented (2026-12-20): project-controlled ECDSA P-256 key; private key outside the repo, public key embedded; rotation/custody in [PACK_SIGNING.md](PACK_SIGNING.md)** |
 | — | Sync conflict policy + payload classification (ADR-0006) | **OPEN** |
 | — | Backup/export policy for situation + location (ADR-0009) | **OPEN** |
 | — | `PowerProfile` thresholds (ADR-0008) | ⚠ **Proposed (2026-12-13, stage 4): CONSERVE <30% or saver; CRITICAL <20% or saver+thermal≥MODERATE** — implemented in pure `PowerPolicy`; device-budget confirmation (D9) still OPEN |
@@ -73,7 +73,9 @@ Copied from plan §11 (2026-12-12). **Provisional defaults dated 2026-12-13, pen
 
 Single-active-situation enforcement is adopted (max-one-ACTIVE in repository transaction; plan §4). Device environment and version pins are recorded in [ADR-0001](ADR/0001-bootstrap-versions.md).
 
-Stage-2 pins (verified live against maven-metadata 2026-12-13): Room `2.8.5`, KSP `2.2.21-2.0.5` (Kotlin 2.2.21 train), DataStore-preferences `1.3.0`, WorkManager-ktx `2.12.0`. ADR-0002 persistence: **Accepted (v1 schema) 2026-12-13** — see ADR index; signature status remains `UNVERIFIED` until D6b closes.
+Stage-2 pins (verified live against maven-metadata 2026-12-13): Room `2.8.5`, KSP `2.2.21-2.0.5` (Kotlin 2.2.21 train), DataStore-preferences `1.3.0`, WorkManager-ktx `2.12.0`. ADR-0002 persistence: **Accepted (v1 schema) 2026-12-13** — see ADR index; pack `signatureStatus` is now persisted (Room v4) after D6b closed 2026-12-20.
+
+Stage-7 pack-signing note (2026-12-20, uncommitted): D6b delegated and implemented - ECDSA P-256/SHA-256 (`SHA256withECDSA`) over a length-prefixed canonical manifest (`survivor-pack-manifest/v1`), pure `PackSigning`/`PackSignatureVerifier`, one embedded project public key (`TrustedPackKeys`), installer enforcement (valid -> VERIFIED, bad -> rejected INVALID/CORRUPT, unsigned -> UNVERIFIED unchanged), Room v4 migration (`knowledge_packs`/`resource_packs.signatureStatus`), Gradle-free signing/keygen tool in `tools/pack-signing`, and the bundled SAMPLE pack re-signed with a generated key whose private key is outside the repo. **235 JVM tests** (208 prior kept green + 27 new: PackSigning 8, PackSignatureVerifier 10, BundledPack 5, PackInstaller 4), **lint 0 errors** (33 warnings, 3 hints - all pre-existing dependency/version notices), debug + release APKs assembled; instrumented `MigrationV3ToV4Test` is compile-verified only (`assembleDebugAndroidTest`, no device in this environment). Runbook: [PACK_SIGNING.md](PACK_SIGNING.md).
 
 Stage-3 note (2026-12-13, uncommitted): ADR-0003 (provider-neutral `LocalModelProvider`) and ADR-0007 (safety supervisor + tool validation) move **Proposed -> Implemented v1 in code** — port + deterministic/no-model fakes, intent/router, capability registry, tool pipeline with supervisor veto and confirmation, emergency session machine, planner, Room knowledge repository + seed. Both remain **pending device benchmarks / spike gates** (S1 local LLM, S5 FTS — see [SPIKES.md](SPIKES.md)); no real model engine, FTS index or schema change shipped this stage. Only new dependency: test-only `kotlinx-coroutines-test` `1.10.2` (same train as the existing coroutines `1.10.2`, already in the local Gradle cache) for `runTest` cancellation tests.
 

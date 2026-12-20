@@ -34,6 +34,19 @@ val MIGRATION_2_3: Migration = object : Migration(2, 3) {
     }
 }
 
+/**
+ * v3 -> v4: persists the pack signature verification result (D6b) so an installed pack's
+ * VERIFIED/UNVERIFIED/INVALID status survives restarts instead of being re-mapped to
+ * UNVERIFIED on every read. Nullable with no SQL default, so existing rows read as
+ * UNVERIFIED (the pre-signing behaviour).
+ */
+val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `knowledge_packs` ADD COLUMN `signatureStatus` TEXT")
+        db.execSQL("ALTER TABLE `resource_packs` ADD COLUMN `signatureStatus` TEXT")
+    }
+}
+
 @Database(
     entities = [
         SituationEntity::class, SituationTaskEntity::class, SessionEntity::class, MessageEntity::class,
@@ -42,7 +55,7 @@ val MIGRATION_2_3: Migration = object : Migration(2, 3) {
         PreparednessItemEntity::class, SyncQueueEntity::class, ReadinessCheckEntity::class, AppStateEntity::class,
         NearbyMessagesEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class SurvivorDatabase : RoomDatabase() {
@@ -64,7 +77,7 @@ abstract class SurvivorDatabase : RoomDatabase() {
         // Explicit migrations only — NO destructive fallback anywhere (ADR-0002).
         fun provide(context: Context): SurvivorDatabase =
             Room.databaseBuilder(context.applicationContext, SurvivorDatabase::class.java, "survivor.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }
