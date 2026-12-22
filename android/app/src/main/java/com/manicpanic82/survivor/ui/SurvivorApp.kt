@@ -11,6 +11,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,7 +26,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -63,8 +64,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -75,20 +74,27 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.manicpanic82.survivor.domain.ConnectivityState
@@ -172,6 +178,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.roundToInt
 
 /**
  * Top-level destinations. Stage 1 uses simple state-based routing
@@ -182,6 +189,20 @@ import java.util.UUID
 private enum class Destination {
     HOME, EMERGENCY, FIELD, CONVERSATION, SETTINGS, DISASTER, PREPAREDNESS
 }
+
+/** One primary bottom-bar tab: destination, label model and icon. */
+private data class PrimaryNavTab(
+    val destination: Destination,
+    val tab: PrimaryTab,
+    val icon: ImageVector,
+)
+
+private val primaryNavTabs = listOf(
+    PrimaryNavTab(Destination.HOME, PrimaryTab.HOME, Icons.Filled.Home),
+    PrimaryNavTab(Destination.EMERGENCY, PrimaryTab.EMERGENCY, Icons.Filled.Warning),
+    PrimaryNavTab(Destination.FIELD, PrimaryTab.FIELD, Icons.Filled.Place),
+    PrimaryNavTab(Destination.DISASTER, PrimaryTab.DISASTER, Icons.Filled.Notifications),
+)
 
 private const val DEFAULT_SESSION_ID = "default-session"
 
@@ -294,10 +315,10 @@ private fun SurvivorAppContent(container: AppContainer) {
             },
             bottomBar = {
                 // Emergency Console direction: the quiet, signal-aware call strip stays
-                // persistent ABOVE the primary NavigationBar (never disabled). The Column
+                // persistent ABOVE the primary navigation bar (never disabled). The Column
                 // owns the single navigation-bar inset; the strip keeps its own
                 // navigationBarsPadding for standalone use (nested insets are consumed by
-                // the parent) and NavigationBar's inset is disabled, so the two bars never
+                // the parent), and the navigation bar adds none, so the two bars never
                 // double-pad. Never fillMaxSize/fillMaxHeight inside bottomBar.
                 Column(
                     modifier = Modifier
@@ -309,40 +330,15 @@ private fun SurvivorAppContent(container: AppContainer) {
                         connectivityState = connectivityState,
                         onClick = { showCallConfirm = true },
                     )
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        windowInsets = WindowInsets(0, 0, 0, 0),
-                    ) {
-                        NavigationBarItem(
-                            selected = selectedTab == Destination.HOME,
-                            onClick = { destination = Destination.HOME },
-                            icon = { Icon(Icons.Filled.Home, contentDescription = null) },
-                            label = { Text("Everyday") },
-                        )
-                        NavigationBarItem(
-                            selected = selectedTab == Destination.EMERGENCY,
-                            onClick = {
-                                // Re-tapping the current tab resets its internal state:
-                                // an open category/procedure returns to the category list.
-                                if (destination == Destination.EMERGENCY) emergencyResetSignal++
-                                else destination = Destination.EMERGENCY
-                            },
-                            icon = { Icon(Icons.Filled.Warning, contentDescription = null) },
-                            label = { Text("Emergency") },
-                        )
-                        NavigationBarItem(
-                            selected = selectedTab == Destination.FIELD,
-                            onClick = { destination = Destination.FIELD },
-                            icon = { Icon(Icons.Filled.Place, contentDescription = null) },
-                            label = { Text("Field") },
-                        )
-                        NavigationBarItem(
-                            selected = selectedTab == Destination.DISASTER,
-                            onClick = { destination = Destination.DISASTER },
-                            icon = { Icon(Icons.Filled.Notifications, contentDescription = null) },
-                            label = { Text("Disaster") },
-                        )
-                    }
+                    SurvivorNavigationBar(
+                        selected = selectedTab,
+                        onSelect = { destination = it },
+                        onReselect = {
+                            // Re-tapping the current tab resets its internal state:
+                            // an open category/procedure returns to the category list.
+                            if (destination == Destination.EMERGENCY) emergencyResetSignal++
+                        },
+                    )
                 }
             }
         ) { padding ->
@@ -484,6 +480,80 @@ private fun TopBar(onSettings: () -> Unit, canGoBack: Boolean = false, onBack: (
             }
         }
     )
+}
+
+// ------------------------- Primary navigation -------------------------
+
+/**
+ * Primary bottom navigation bar.
+ *
+ * Material3's NavigationBar is fixed at 80dp and clips a wrapped label: at 200%
+ * font scale on a 360dp-wide screen "Emergency" and "Disaster" need a second line.
+ * This row is content-sized (80dp minimum) so both lines stay visible. Labels switch
+ * to two balanced lines at large font scales ([NavigationLabels]) and the unbroken
+ * word stays the accessible name.
+ */
+@Composable
+private fun SurvivorNavigationBar(
+    selected: Destination?,
+    onSelect: (Destination) -> Unit,
+    onReselect: () -> Unit,
+) {
+    // At large font scales a full tab name cannot fit one 90dp line on a 360dp
+    // screen, so labels switch to two explicitly balanced lines.
+    val twoLineLabels = NavigationLabels.needsTwoLines(LocalDensity.current.fontScale)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 80.dp)
+            .selectableGroup()
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (item in primaryNavTabs) {
+            val isSelected = selected == item.destination
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .selectable(
+                        selected = isSelected,
+                        role = Role.Tab,
+                        onClick = { if (isSelected) onReselect() else onSelect(item.destination) },
+                    )
+                    .padding(horizontal = 2.dp, vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .widthIn(min = 56.dp)
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            if (isSelected) MaterialTheme.colorScheme.secondaryContainer
+                            else Color.Transparent
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = item.icon,
+                        contentDescription = null,
+                        tint = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = NavigationLabels.label(item.tab, twoLines = twoLineLabels),
+                    modifier = Modifier.semantics {
+                        contentDescription = NavigationLabels.spokenLabel(item.tab)
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 2,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
 }
 
 // ------------------------- Emergency call bar -------------------------
@@ -1385,6 +1455,20 @@ private fun FieldScreen(
     var bearingError by remember { mutableStateOf<String?>(null) }
     var bearingForWaypoint by remember { mutableStateOf<String?>(null) }
     var showCapabilities by remember { mutableStateOf(false) }
+    // The capability card sits at the bottom of the Field list. Expanding it adds rows
+    // below the fold, so the tap used to look like nothing happened; on expand we
+    // animate the card to the top of the viewport instead.
+    val fieldScrollState = rememberScrollState()
+    var capabilityCardTopPx by remember { mutableIntStateOf(0) }
+    LaunchedEffect(showCapabilities) {
+        if (showCapabilities) {
+            // Two frames: the first lays out the newly expanded rows, so the scroll
+            // range is current before we animate to the card's position.
+            withFrameNanos { }
+            withFrameNanos { }
+            fieldScrollState.animateScrollTo(capabilityCardTopPx)
+        }
+    }
     // Stage 5 (Phase 8): nearby prototype form state. Stage 6: messages persist
     // durably (Room v2 nearby_messages); behaviour/UI copy unchanged.
     var nearbyKind by remember { mutableStateOf(NearbyKind.HELP_REQUEST) }
@@ -1465,7 +1549,7 @@ private fun FieldScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(fieldScrollState)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -1778,7 +1862,12 @@ private fun FieldScreen(
         val problemCount = report.rows.count { it.status != ReadinessStatus.PASS }
         Card(
             onClick = { showCapabilities = !showCapabilities },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .onGloballyPositioned { coordinates ->
+                    // Position inside the scrolling column: the scroll target on expand.
+                    capabilityCardTopPx = coordinates.positionInParent().y.roundToInt()
+                },
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(

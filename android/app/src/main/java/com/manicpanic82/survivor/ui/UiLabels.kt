@@ -148,3 +148,48 @@ internal object StatusLabels {
         StatusKind.INFO -> "Information"
     }
 }
+
+/**
+ * Primary bottom-navigation tabs. Kept separate from the Compose [Destination]
+ * enum so the label rules are pure and JVM-testable.
+ */
+internal enum class PrimaryTab { HOME, EMERGENCY, FIELD, DISASTER }
+
+/**
+ * Bottom-navigation labels that stay readable at 200% font scale on a 360dp screen.
+ *
+ * One 90dp tab cannot hold "Emergency" at 200% font scale, so the visible label
+ * switches to two balanced lines ("Emer-" / "gency") instead of stranding a single
+ * letter ("Emergenc" / "y"). The break is explicit rather than left to platform
+ * hyphenation: Android 13 on the test emulator ignored both soft hyphens and
+ * [androidx.compose.ui.text.style.LineBreak.Paragraph] hyphenation (evidence
+ * 2026-12-22). TalkBack always gets the unbroken word via [spokenLabel].
+ */
+internal object NavigationLabels {
+
+    /** Font scale at which a 90dp tab can no longer hold the longest tab name. */
+    const val TWO_LINE_FONT_SCALE = 1.5f
+
+    fun needsTwoLines(fontScale: Float): Boolean = fontScale >= TWO_LINE_FONT_SCALE
+
+    /** Full, unbroken tab name: the accessible name at any scale. */
+    fun spokenLabel(tab: PrimaryTab): String = when (tab) {
+        PrimaryTab.HOME -> "Everyday"
+        PrimaryTab.EMERGENCY -> "Emergency"
+        PrimaryTab.FIELD -> "Field"
+        PrimaryTab.DISASTER -> "Disaster"
+    }
+
+    /**
+     * Visible label. At normal scale it is the whole word on one line; when the
+     * user's font scale needs it, the word is split into two balanced lines with a
+     * trailing hyphen on the first. [spokenLabel] stays the source of truth.
+     */
+    fun label(tab: PrimaryTab, twoLines: Boolean): String = when {
+        !twoLines -> spokenLabel(tab)
+        tab == PrimaryTab.HOME -> "Every-\nday"
+        tab == PrimaryTab.EMERGENCY -> "Emer-\ngency"
+        tab == PrimaryTab.DISASTER -> "Disas-\nter"
+        else -> spokenLabel(tab)
+    }
+}
