@@ -129,4 +129,34 @@ class UiLabelsTest {
         assertTrue(described.all { it.isNotBlank() })
         assertEquals(StatusKind.entries.size, described.toSet().size)
     }
+
+    @Test
+    fun `navigation labels fit a narrow tab and speak the unbroken word`() {
+        assertEquals("Everyday", NavigationLabels.spokenLabel(PrimaryTab.HOME))
+        assertEquals("Emergency", NavigationLabels.spokenLabel(PrimaryTab.EMERGENCY))
+        assertEquals("Field", NavigationLabels.spokenLabel(PrimaryTab.FIELD))
+        assertEquals("Disaster", NavigationLabels.spokenLabel(PrimaryTab.DISASTER))
+
+        for (tab in PrimaryTab.entries) {
+            assertHumanised(tab.name, NavigationLabels.spokenLabel(tab))
+            // Normal scale: one line, exactly the spoken word.
+            assertEquals(NavigationLabels.spokenLabel(tab), NavigationLabels.label(tab, twoLines = false))
+        }
+
+        // 200% font scale: every word breaks into two balanced, short lines.
+        for (tab in PrimaryTab.entries) {
+            val lines = NavigationLabels.label(tab, twoLines = true).split('\n')
+            assertTrue("two lines expected for $tab", lines.size in 1..2)
+            assertTrue("line too wide for a 90dp tab at 2x: $lines", lines.all { it.length <= 6 })
+            // Rejoining (dropping the visual hyphen) must give back the spoken word.
+            assertEquals(
+                NavigationLabels.spokenLabel(tab),
+                lines.joinToString("").replace("-", ""),
+            )
+        }
+        assertEquals(true, NavigationLabels.needsTwoLines(2.0f))
+        assertEquals(false, NavigationLabels.needsTwoLines(1.0f))
+        val spoken = PrimaryTab.entries.map { NavigationLabels.spokenLabel(it) }
+        assertEquals("tab names must stay distinct", PrimaryTab.entries.size, spoken.toSet().size)
+    }
 }
