@@ -1041,7 +1041,7 @@ private fun EmergencyScreen(
             else -> null
         }
     }
-    // Repository-first guidance (checksum-verified) with in-memory SAMPLE fallback on any DB failure.
+    // Repository-first guidance (integrity verified) with in-memory SAMPLE fallback on any DB failure.
     var repoRecord by remember(sampleRecord?.id) { mutableStateOf<com.manicpanic82.survivor.domain.KnowledgeRecord?>(null) }
     LaunchedEffect(sampleRecord?.id) {
         val rec = sampleRecord
@@ -1480,7 +1480,7 @@ private fun FieldScreen(
         }
         locationStatus?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         locationFixText?.let { Text("Fix: $it", style = MaterialTheme.typography.bodyLarge) }
-        Text("Coordinates are shown as accuracy, age and provider. Bearing below is straight-line only — never a route.", style = MaterialTheme.typography.bodySmall)
+        Text("Coordinates are shown as accuracy, age and source. Bearing below is straight-line only — never a route.", style = MaterialTheme.typography.bodySmall)
 
         Text("Manual waypoints", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(
@@ -1955,7 +1955,7 @@ private fun ConversationScreen(
         Text("Conversation", style = MaterialTheme.typography.titleLarge)
         Text(
             "Answers are composed only from stored local guidance and labelled " +
-                "\"${DeterministicAssistant.NO_MODEL_LABEL}\". No AI model is installed (stage 3 deterministic provider).",
+                "\"${DeterministicAssistant.NO_MODEL_LABEL}\". No AI model is installed (offline built-in responses).",
             style = MaterialTheme.typography.bodyMedium
         )
 
@@ -2227,7 +2227,7 @@ private fun DisasterStatusScreen(
         StatusRow(
             kind = if (snapshot.knowledgePackPresent && snapshot.knowledgePackValid) StatusKind.READY else StatusKind.NOT_READY,
             label = "Sample knowledge",
-            detail = if (snapshot.knowledgePackPresent) "Installed v${snapshot.knowledgePackVersion ?: "?"} · checksum-verified"
+            detail = if (snapshot.knowledgePackPresent) "Installed v${snapshot.knowledgePackVersion ?: "?"} · integrity verified"
                 else "No knowledge pack installed",
         )
         StatusRow(
@@ -2350,7 +2350,7 @@ private fun DisasterStatusScreen(
 private fun signatureLabel(status: SignatureStatus): String = when (status) {
     SignatureStatus.VERIFIED -> "signature VERIFIED"
     SignatureStatus.INVALID -> "signature INVALID"
-    SignatureStatus.UNVERIFIED -> "unsigned (checksum-only)"
+    SignatureStatus.UNVERIFIED -> "not signed (integrity checked only)"
 }
 
 @Composable
@@ -2422,7 +2422,7 @@ private fun SettingsScreen(
         Text("Appearance", style = MaterialTheme.typography.titleMedium)
         SettingSwitchRow(
             title = "Dark theme",
-            subtitle = "Persisted in DataStore settings. Off follows your system appearance until toggled.",
+            subtitle = "Saved on this phone. Off follows your system appearance until you change it.",
             checked = darkChecked,
             onCheckedChange = { onThemeDark(it) }
         )
@@ -2440,13 +2440,13 @@ private fun SettingsScreen(
                 if (powerSnapshot.profile == PowerLevel.NORMAL) StatusKind.READY else StatusKind.ATTENTION,
                 "Power profile",
                 "${UiLabels.powerLevel(powerSnapshot.profile)} (conserve <${PowerPolicy.CONSERVE_THRESHOLD_PERCENT}%, " +
-                    "critical <${PowerPolicy.CRITICAL_THRESHOLD_PERCENT}% — ADR-0008 proposed)",
+                    "critical <${PowerPolicy.CRITICAL_THRESHOLD_PERCENT}% — very low battery)",
             )
             Text(
                 if (shed.isEmpty()) "Nothing is shed at the current profile."
                 else "Shed/deferred now: ${shed.joinToString(", ")}. " +
                     "(defer sync: ${actions.deferSync}, defer packs: ${actions.deferPacks}, " +
-                    "shed model enhancement: ${actions.shedModelEnhancement}, reduce map refresh: ${actions.reduceMapRefresh})",
+                    "model enhancement off: ${actions.shedModelEnhancement}, map refresh reduced: ${actions.reduceMapRefresh})",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
@@ -2472,7 +2472,7 @@ private fun SettingsScreen(
                 Text("SAMPLE knowledge pack", style = MaterialTheme.typography.titleMedium)
                 Text(
                     if (samplePack == null) "Not installed yet."
-                    else "State: ${UiLabels.packState(samplePack.state)} · v${samplePack.version} · ${signatureLabel(samplePack.signatureStatus)} · ${samplePack.failureReason ?: if (samplePack.sha256 != null) "verified by SHA-256" else "bundled seed, no file checksum recorded"}",
+                    else "State: ${UiLabels.packState(samplePack.state)} · v${samplePack.version} · ${signatureLabel(samplePack.signatureStatus)} · ${samplePack.failureReason ?: if (samplePack.sha256 != null) "integrity verified" else "bundled seed, no file checksum recorded"}",
                     style = MaterialTheme.typography.bodyLarge)
                 packStatus?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 Button(onClick = { packStatus = "Verifying bundled sample pack…"; onVerifySamplePack() },
@@ -2532,7 +2532,7 @@ private fun SettingsScreen(
         Text("About", style = MaterialTheme.typography.titleMedium)
         Text(
             "The Survivor stage 2 shell. Situations, waypoints, messages and settings persist locally " +
-                "(Room/DataStore) and restore after process death. Emergency calling opens your " +
+                "(local storage) and restore after process death. Emergency calling opens your " +
                 "phone dialler — Survivor never places a call itself.",
             style = MaterialTheme.typography.bodyMedium
         )
