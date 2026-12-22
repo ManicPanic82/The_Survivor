@@ -22,3 +22,5 @@ Thumbs.db
 
 # Tooling state
 .opencode/
+.playwright-mcp/
+.eval/
