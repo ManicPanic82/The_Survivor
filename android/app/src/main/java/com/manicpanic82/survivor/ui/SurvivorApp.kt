@@ -2535,7 +2535,7 @@ private fun SettingsScreen(
                 if (shed.isEmpty()) "Nothing is shed at the current profile."
                 else "Shed/deferred now: ${shed.joinToString(", ")}. " +
                     "(defer sync: ${actions.deferSync}, defer packs: ${actions.deferPacks}, " +
-                    "model enhancement off: ${actions.shedModelEnhancement}, map refresh reduced: ${actions.reduceMapRefresh})",
+                    "AI extras paused: ${if (actions.shedModelEnhancement) "yes" else "no"}; map updates limited: ${if (actions.reduceMapRefresh) "yes" else "no"})",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
@@ -2561,7 +2561,7 @@ private fun SettingsScreen(
                 Text("SAMPLE knowledge pack", style = MaterialTheme.typography.titleMedium)
                 Text(
                     if (samplePack == null) "Not installed yet."
-                    else "State: ${UiLabels.packState(samplePack.state)} · v${samplePack.version} · ${signatureLabel(samplePack.signatureStatus)} · ${samplePack.failureReason ?: if (samplePack.sha256 != null) "integrity verified" else "bundled seed, no file checksum recorded"}",
+                    else "State: ${UiLabels.packState(samplePack.state)} · v${samplePack.version} · ${signatureLabel(samplePack.signatureStatus)} · ${samplePack.failureReason ?: if (samplePack.sha256 != null) "integrity verified" else "bundled copy, integrity not yet recorded"}",
                     style = MaterialTheme.typography.bodyLarge)
                 packStatus?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 Button(onClick = { packStatus = "Verifying bundled sample pack…"; onVerifySamplePack() },
