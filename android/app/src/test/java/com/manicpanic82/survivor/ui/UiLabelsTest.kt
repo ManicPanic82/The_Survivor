@@ -1,0 +1,123 @@
+package com.manicpanic82.survivor.ui
+
+import com.manicpanic82.survivor.domain.LocationQuality
+import com.manicpanic82.survivor.domain.PowerLevel
+import com.manicpanic82.survivor.domain.ProvenanceType
+import com.manicpanic82.survivor.domain.ReadinessStatus
+import com.manicpanic82.survivor.domain.ReviewStatus
+import com.manicpanic82.survivor.domain.SituationState
+import com.manicpanic82.survivor.domain.TaskState
+import com.manicpanic82.survivor.domain.ThermalStatus
+import com.manicpanic82.survivor.domain.WaypointSource
+import com.manicpanic82.survivor.domain.communications.NearbyKind
+import com.manicpanic82.survivor.domain.navigation.CompassAccuracy
+import com.manicpanic82.survivor.domain.preparedness.PreparedKind
+import com.manicpanic82.survivor.domain.resources.PackState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Every label the UI shows for a domain enum must be human copy, never the raw
+ * Kotlin `.name` (ACTIVE, SAMPLE_UNREVIEWED, HIGH, ...). Sweeps assert that for
+ * every value of every mapped enum, so a newly added enum constant cannot leak.
+ */
+class UiLabelsTest {
+
+    private fun assertHumanised(rawName: String, label: String) {
+        assertTrue("label must not be blank for $rawName", label.isNotBlank())
+        assertNotEquals("raw enum name leaked for $rawName", rawName, label)
+        assertFalse("label must not contain underscores: $label", label.contains('_'))
+        assertEquals("label must be trimmed: [$label]", label.trim(), label)
+    }
+
+    @Test
+    fun `situation states are humanised`() {
+        assertEquals("Active", UiLabels.situationState(SituationState.ACTIVE))
+        assertEquals("Paused", UiLabels.situationState(SituationState.PAUSED))
+        assertEquals("Closed", UiLabels.situationState(SituationState.CLOSED))
+        for (value in SituationState.entries) assertHumanised(value.name, UiLabels.situationState(value))
+    }
+
+    @Test
+    fun `task states are humanised`() {
+        assertEquals("In progress", UiLabels.taskState(TaskState.IN_PROGRESS))
+        for (value in TaskState.entries) assertHumanised(value.name, UiLabels.taskState(value))
+    }
+
+    @Test
+    fun `compass accuracy reads as accuracy words`() {
+        assertEquals("High accuracy", UiLabels.compassAccuracy(CompassAccuracy.HIGH))
+        assertEquals("Uncalibrated", UiLabels.compassAccuracy(CompassAccuracy.UNCALIBRATED))
+        for (value in CompassAccuracy.entries) assertHumanised(value.name, UiLabels.compassAccuracy(value))
+    }
+
+    @Test
+    fun `location quality is never a raw enum`() {
+        assertEquals("Good accuracy", UiLabels.locationQuality(LocationQuality.GOOD))
+        for (value in LocationQuality.entries) assertHumanised(value.name, UiLabels.locationQuality(value))
+    }
+
+    @Test
+    fun `waypoint sources are humanised`() {
+        assertEquals("GPS fix", UiLabels.waypointSource(WaypointSource.GPS))
+        assertEquals("Manual entry", UiLabels.waypointSource(WaypointSource.MANUAL))
+        for (value in WaypointSource.entries) assertHumanised(value.name, UiLabels.waypointSource(value))
+    }
+
+    @Test
+    fun `nearby message kinds are humanised`() {
+        assertEquals("Help request", UiLabels.nearbyKind(NearbyKind.HELP_REQUEST))
+        for (value in NearbyKind.entries) assertHumanised(value.name, UiLabels.nearbyKind(value))
+    }
+
+    @Test
+    fun `power profile and thermal status are humanised`() {
+        assertEquals("Conserve", UiLabels.powerLevel(PowerLevel.CONSERVE))
+        assertEquals("Moderate", UiLabels.thermalStatus(ThermalStatus.MODERATE))
+        for (value in PowerLevel.entries) assertHumanised(value.name, UiLabels.powerLevel(value))
+        for (value in ThermalStatus.entries) assertHumanised(value.name, UiLabels.thermalStatus(value))
+    }
+
+    @Test
+    fun `pack states are humanised`() {
+        assertEquals("Active", UiLabels.packState(PackState.ACTIVE))
+        assertEquals("Verifying", UiLabels.packState(PackState.VERIFYING))
+        for (value in PackState.entries) assertHumanised(value.name, UiLabels.packState(value))
+    }
+
+    @Test
+    fun `provenance, review status and prepared kinds are humanised`() {
+        assertEquals("Deterministic", UiLabels.provenanceType(ProvenanceType.DETERMINISTIC))
+        for (value in ProvenanceType.entries) assertHumanised(value.name, UiLabels.provenanceType(value))
+
+        // Honesty wording: SAMPLE must stay visibly unreviewed.
+        val sample = UiLabels.reviewStatus(ReviewStatus.SAMPLE_UNREVIEWED)
+        assertTrue("SAMPLE must stay labelled: $sample", sample.contains("SAMPLE"))
+        assertTrue("unreviewed must stay stated: $sample", sample.contains("unreviewed"))
+        for (value in ReviewStatus.entries) assertHumanised(value.name, UiLabels.reviewStatus(value))
+
+        assertEquals("Inventory", UiLabels.preparedKind(PreparedKind.INVENTORY))
+        for (value in PreparedKind.entries) assertHumanised(value.name, UiLabels.preparedKind(value))
+    }
+
+    @Test
+    fun `readiness statuses map to distinct shared status kinds`() {
+        assertEquals(StatusKind.READY, StatusLabels.fromReadiness(ReadinessStatus.PASS))
+        assertEquals(StatusKind.ATTENTION, StatusLabels.fromReadiness(ReadinessStatus.WARN))
+        assertEquals(StatusKind.NOT_READY, StatusLabels.fromReadiness(ReadinessStatus.FAIL))
+        assertEquals(StatusKind.UNKNOWN, StatusLabels.fromReadiness(ReadinessStatus.UNKNOWN))
+        // Every readiness status maps to a distinct kind: no status is collapsed.
+        val mapped = ReadinessStatus.entries.map { StatusLabels.fromReadiness(it) }
+        assertEquals(ReadinessStatus.entries.size, mapped.toSet().size)
+    }
+
+    @Test
+    fun `every status kind has non-blank distinct accessibility text`() {
+        val described = StatusKind.entries.map { StatusLabels.contentDescription(it) }
+        assertTrue(described.all { it.isNotBlank() })
+        assertEquals(StatusKind.entries.size, described.toSet().size)
+    }
+}

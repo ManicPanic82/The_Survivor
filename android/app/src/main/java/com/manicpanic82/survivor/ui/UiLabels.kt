@@ -1,0 +1,139 @@
+package com.manicpanic82.survivor.ui
+
+import com.manicpanic82.survivor.domain.LocationQuality
+import com.manicpanic82.survivor.domain.PowerLevel
+import com.manicpanic82.survivor.domain.ProvenanceType
+import com.manicpanic82.survivor.domain.ReadinessStatus
+import com.manicpanic82.survivor.domain.ReviewStatus
+import com.manicpanic82.survivor.domain.SituationState
+import com.manicpanic82.survivor.domain.TaskState
+import com.manicpanic82.survivor.domain.ThermalStatus
+import com.manicpanic82.survivor.domain.WaypointSource
+import com.manicpanic82.survivor.domain.communications.NearbyKind
+import com.manicpanic82.survivor.domain.navigation.CompassAccuracy
+import com.manicpanic82.survivor.domain.preparedness.PreparedKind
+import com.manicpanic82.survivor.domain.resources.PackState
+
+/**
+ * Human labels for domain values that reach the UI.
+ *
+ * Raw enum `.name` values (ACTIVE, SAMPLE_UNREVIEWED, HIGH, ...) are never shown to
+ * users directly: each is mapped here to exact, stable copy. Pure and UI-free so the
+ * mappings are JVM unit-tested. Technical identifiers that genuinely are technical
+ * (record id@version, epoch timestamps, provider names, file names) stay as they are.
+ */
+internal object UiLabels {
+
+    fun situationState(value: SituationState): String = when (value) {
+        SituationState.ACTIVE -> "Active"
+        SituationState.PAUSED -> "Paused"
+        SituationState.CLOSED -> "Closed"
+    }
+
+    fun taskState(value: TaskState): String = when (value) {
+        TaskState.PROPOSED -> "Proposed"
+        TaskState.IN_PROGRESS -> "In progress"
+        TaskState.COMPLETED -> "Completed"
+        TaskState.FAILED -> "Failed"
+        TaskState.UNVERIFIED -> "Unverified"
+    }
+
+    fun compassAccuracy(value: CompassAccuracy): String = when (value) {
+        CompassAccuracy.HIGH -> "High accuracy"
+        CompassAccuracy.MEDIUM -> "Medium accuracy"
+        CompassAccuracy.LOW -> "Low accuracy"
+        CompassAccuracy.UNCALIBRATED -> "Uncalibrated"
+        CompassAccuracy.UNAVAILABLE -> "Unavailable"
+    }
+
+    fun locationQuality(value: LocationQuality): String = when (value) {
+        LocationQuality.GOOD -> "Good accuracy"
+        LocationQuality.DEGRADED -> "Degraded accuracy"
+        LocationQuality.POOR -> "Poor accuracy"
+    }
+
+    fun waypointSource(value: WaypointSource): String = when (value) {
+        WaypointSource.GPS -> "GPS fix"
+        WaypointSource.MANUAL -> "Manual entry"
+        WaypointSource.IMPORT -> "Imported"
+    }
+
+    fun nearbyKind(value: NearbyKind): String = when (value) {
+        NearbyKind.HELP_REQUEST -> "Help request"
+        NearbyKind.STATUS -> "Status"
+        NearbyKind.LOCATION_SHARE -> "Location share"
+        NearbyKind.MEETING_POINT -> "Meeting point"
+    }
+
+    fun powerLevel(value: PowerLevel): String = when (value) {
+        PowerLevel.NORMAL -> "Normal"
+        PowerLevel.CONSERVE -> "Conserve"
+        PowerLevel.CRITICAL -> "Critical"
+    }
+
+    fun thermalStatus(value: ThermalStatus): String = when (value) {
+        ThermalStatus.UNKNOWN -> "Unknown"
+        ThermalStatus.NONE -> "Normal"
+        ThermalStatus.LIGHT -> "Light"
+        ThermalStatus.MODERATE -> "Moderate"
+        ThermalStatus.SEVERE -> "Severe"
+        ThermalStatus.CRITICAL -> "Critical"
+        ThermalStatus.EMERGENCY -> "Emergency"
+    }
+
+    fun packState(value: PackState): String = when (value) {
+        PackState.DOWNLOADING -> "Downloading"
+        PackState.VERIFYING -> "Verifying"
+        PackState.INSTALLED -> "Installed"
+        PackState.ACTIVE -> "Active"
+        PackState.SUPERSEDED -> "Superseded"
+        PackState.CORRUPT -> "Corrupt"
+        PackState.INCOMPATIBLE -> "Incompatible"
+        PackState.STAGED -> "Staged"
+    }
+
+    fun provenanceType(value: ProvenanceType): String = when (value) {
+        ProvenanceType.DETERMINISTIC -> "Deterministic"
+        ProvenanceType.RETRIEVED -> "Retrieved"
+        ProvenanceType.MODEL -> "Model"
+    }
+
+    /** Honesty wording is preserved: SAMPLE is always named as unreviewed. */
+    fun reviewStatus(value: ReviewStatus): String = when (value) {
+        ReviewStatus.REVIEWED -> "Reviewed"
+        ReviewStatus.SAMPLE_UNREVIEWED -> "SAMPLE — unreviewed"
+        ReviewStatus.STALE -> "Stale"
+    }
+
+    fun preparedKind(value: PreparedKind): String = when (value) {
+        PreparedKind.PLAN -> "Plan"
+        PreparedKind.CHECKLIST -> "Checklist"
+        PreparedKind.INVENTORY -> "Inventory"
+    }
+}
+
+/**
+ * Semantic status shown by the shared StatusRow. The icon shape and the visible text
+ * both carry the meaning; colour is only ever reinforcement (never the only carrier).
+ */
+internal enum class StatusKind { READY, ATTENTION, NOT_READY, UNKNOWN, INFO }
+
+/** Pure mapping between domain readiness results and [StatusKind], plus accessibility copy. */
+internal object StatusLabels {
+
+    fun fromReadiness(status: ReadinessStatus): StatusKind = when (status) {
+        ReadinessStatus.PASS -> StatusKind.READY
+        ReadinessStatus.WARN -> StatusKind.ATTENTION
+        ReadinessStatus.FAIL -> StatusKind.NOT_READY
+        ReadinessStatus.UNKNOWN -> StatusKind.UNKNOWN
+    }
+
+    /** Spoken/accessible status word for the row icon (never colour-only). */
+    fun contentDescription(kind: StatusKind): String = when (kind) {
+        StatusKind.READY -> "Ready"
+        StatusKind.ATTENTION -> "Needs attention"
+        StatusKind.NOT_READY -> "Not ready"
+        StatusKind.UNKNOWN -> "Not checked"
+        StatusKind.INFO -> "Information"
+    }
+}
