@@ -65,6 +65,17 @@ internal object UiLabels {
         NearbyKind.MEETING_POINT -> "Meeting point"
     }
 
+    /**
+     * Short label for the 2x2 message-type grid. Only the grid uses these:
+     * the queued message cards keep the full [nearbyKind] wording.
+     */
+    fun nearbyKindShort(value: NearbyKind): String = when (value) {
+        NearbyKind.HELP_REQUEST -> "Help"
+        NearbyKind.STATUS -> "Status"
+        NearbyKind.LOCATION_SHARE -> "Location"
+        NearbyKind.MEETING_POINT -> "Meet"
+    }
+
     fun powerLevel(value: PowerLevel): String = when (value) {
         PowerLevel.NORMAL -> "Normal"
         PowerLevel.CONSERVE -> "Conserve"

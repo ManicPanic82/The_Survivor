@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.CompositionLocalProvider
@@ -32,13 +33,17 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
@@ -69,6 +74,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,6 +86,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,6 +104,8 @@ import com.manicpanic82.survivor.domain.LocationSnapshotRecord
 import com.manicpanic82.survivor.domain.MessageRole
 import com.manicpanic82.survivor.domain.ProvenanceType
 import com.manicpanic82.survivor.domain.ReadinessCheckStatus
+import com.manicpanic82.survivor.domain.ReadinessRow
+import com.manicpanic82.survivor.domain.ReadinessStatus
 import com.manicpanic82.survivor.domain.SituationCheckpoint
 import com.manicpanic82.survivor.domain.StoredMessage
 import com.manicpanic82.survivor.domain.StoredReadinessCheck
@@ -145,6 +154,7 @@ import com.manicpanic82.survivor.domain.SessionProgress
 import com.manicpanic82.survivor.domain.SituationRules
 import com.manicpanic82.survivor.domain.communications.NearbyKind
 import com.manicpanic82.survivor.domain.communications.NearbyMessage
+import com.manicpanic82.survivor.domain.communications.NearbyState
 import com.manicpanic82.survivor.domain.speech.SpeechAvailability
 import androidx.compose.foundation.Image
 import androidx.compose.material3.Checkbox
@@ -198,6 +208,10 @@ private fun SurvivorAppContent(container: AppContainer) {
     var destination by rememberSaveable { mutableStateOf(Destination.HOME) }
     var showCallConfirm by rememberSaveable { mutableStateOf(false) }
     var selectedEmergencyCategory by rememberSaveable { mutableStateOf<String?>(null) }
+    // Bumped when the Emergency tab is tapped while it is already open, or when the
+    // top-bar back icon is pressed inside an open category. The screen resets itself.
+    var emergencyResetSignal by rememberSaveable { mutableStateOf(0) }
+    var emergencyCategoryOpen by rememberSaveable { mutableStateOf(false) }
 
     val settings by container.settingsRepository.settings.collectAsState(initial = AppSettings())
     val capability by container.capabilityService.snapshot.collectAsState()
@@ -263,7 +277,21 @@ private fun SurvivorAppContent(container: AppContainer) {
             destination = Destination.HOME
         }
         Scaffold(
-            topBar = { TopBar(onSettings = { destination = Destination.SETTINGS }) },
+            topBar = {
+                TopBar(
+                    onSettings = { destination = Destination.SETTINGS },
+                    canGoBack = destination != Destination.HOME,
+                    onBack = {
+                        when {
+                            // Inside an open Emergency category, back means "back to categories"
+                            // (same as the system back gesture), not "leave the tab".
+                            destination == Destination.EMERGENCY && emergencyCategoryOpen -> emergencyResetSignal++
+                            destination != Destination.HOME -> destination = Destination.HOME
+                            else -> Unit
+                        }
+                    },
+                )
+            },
             bottomBar = {
                 // Emergency Console direction: the quiet, signal-aware call strip stays
                 // persistent ABOVE the primary NavigationBar (never disabled). The Column
@@ -293,7 +321,12 @@ private fun SurvivorAppContent(container: AppContainer) {
                         )
                         NavigationBarItem(
                             selected = selectedTab == Destination.EMERGENCY,
-                            onClick = { destination = Destination.EMERGENCY },
+                            onClick = {
+                                // Re-tapping the current tab resets its internal state:
+                                // an open category/procedure returns to the category list.
+                                if (destination == Destination.EMERGENCY) emergencyResetSignal++
+                                else destination = Destination.EMERGENCY
+                            },
                             icon = { Icon(Icons.Filled.Warning, contentDescription = null) },
                             label = { Text("Emergency") },
                         )
@@ -313,8 +346,14 @@ private fun SurvivorAppContent(container: AppContainer) {
                 }
             }
         ) { padding ->
-            Box(modifier = Modifier.padding(padding).fillMaxSize()) {
-                when (destination) {
+            // Body line length stays readable on wide windows (tablet/landscape):
+            // the whole app column is capped and centred, bars stay full width.
+            Box(
+                modifier = Modifier.padding(padding).fillMaxSize(),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Box(modifier = Modifier.widthIn(max = 680.dp).fillMaxSize()) {
+                    when (destination) {
                     Destination.HOME -> HomeScreen(
                         snapshot = snapshot, container = container, activeSituation = activeSituation,
                         powerSnapshot = powerSnapshot, latestSnapshot = latestSnapshot,
@@ -324,6 +363,8 @@ private fun SurvivorAppContent(container: AppContainer) {
                     )
                     Destination.EMERGENCY -> EmergencyScreen(
                         initialCategory = selectedEmergencyCategory,
+                        resetSignal = emergencyResetSignal,
+                        onCategoryOpenChanged = { emergencyCategoryOpen = it },
                         container = container,
                         activeSituation = activeSituation,
                         onClearCategory = { selectedEmergencyCategory = null },
@@ -395,6 +436,7 @@ private fun SurvivorAppContent(container: AppContainer) {
                         onClear = { scope.launch { container.settingsRepository.setDisaster(DisasterProfileSettings()) } },
                     )
                 }
+                }
             }
         }
         if (showCallConfirm) CallConfirmDialog(
@@ -408,8 +450,18 @@ private fun SurvivorAppContent(container: AppContainer) {
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun TopBar(onSettings: () -> Unit) {
+private fun TopBar(onSettings: () -> Unit, canGoBack: Boolean = false, onBack: () -> Unit = {}) {
     androidx.compose.material3.TopAppBar(
+        navigationIcon = {
+            if (canGoBack) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                    )
+                }
+            }
+        },
         title = {
             // Single line and stable at 360dp: the title never wraps onto two lines
             // and never pushes the settings action off-screen. Ellipsis only if a
@@ -422,13 +474,12 @@ private fun TopBar(onSettings: () -> Unit) {
             )
         },
         actions = {
-            IconButton(
-                onClick = onSettings,
-                modifier = Modifier.semantics { contentDescription = "Open settings" }
-            ) {
+            // One label only: the icon is decorative and the button carries the
+            // accessible name (TalkBack used to announce "Open settings, Settings").
+            IconButton(onClick = onSettings) {
                 Icon(
                     imageVector = Icons.Filled.Settings,
-                    contentDescription = "Settings"
+                    contentDescription = "Open settings"
                 )
             }
         }
@@ -610,23 +661,32 @@ private fun HomeScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 72.dp)
-                .semantics { contentDescription = "Emergency guidance. Step-by-step help, available offline" },
+                .semantics { contentDescription = "Emergency guidance. Step-by-step help, available offline. SAMPLE - unreviewed" },
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(
-                    "What to do now",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        "What to do now",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    // Text-first honesty badge: stacked so it never squeezes into a
+                    // narrow column at 200% font scale on a 360dp screen.
+                    SampleBadge()
+                }
                 Text("Emergency guidance", style = MaterialTheme.typography.titleLarge)
                 Text("Step-by-step help, available offline", style = MaterialTheme.typography.bodyMedium)
             }
         }
 
         Text("Offline readiness", style = MaterialTheme.typography.titleLarge)
+        Text(report.summary, style = MaterialTheme.typography.bodyLarge)
+        ReadinessMissingLine(report.rows)
 
         if (integrityStatus is IntegrityStatus.Corrupt) {
             val corrupt = integrityStatus as IntegrityStatus.Corrupt
@@ -667,23 +727,23 @@ private fun HomeScreen(
         }
 
         // Phase 12 environment: calculated daylight + honest cached/unavailable weather.
+        Text("Environment", style = MaterialTheme.typography.titleMedium)
         run {
             val now = System.currentTimeMillis()
             val lastFix = latestSnapshot?.let { snap ->
                 LocationFix(snap.latitude, snap.longitude, snap.accuracyM, (now - snap.capturedAt).coerceAtLeast(0L),
                     snap.provider, snap.isMock, snap.quality, snap.capturedAt)
             }
-            val daylight = lastFix?.let { fix ->
+            val fixNow = lastFix
+            val daylight = fixNow?.let { fix ->
                 DaylightCalculator.calculate(fix.latitude, fix.longitude, now / 86_400_000L)
             }
             val env = EnvironmentContextBuilder.build(now, lastFix, powerSnapshot, connectivityState, daylight, null)
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Environment", style = MaterialTheme.typography.titleMedium)
-                    if (daylight is DaylightResult.Normal && lastFix != null) {
-                        val fixNow = lastFix
+                    if (daylight is DaylightResult.Normal) {
                         val minutesLeft = ((daylight.sunsetUtcMinutes - (now / 60_000L % 1440)).toInt() + 1440) % 1440
-                        val leftText = if (fixNow != null && DaylightCalculator.isDaylight(now, fixNow.latitude, fixNow.longitude)) {
+                        val leftText = if (DaylightCalculator.isDaylight(now, fixNow.latitude, fixNow.longitude)) {
                             " · ${minutesLeft / 60}h ${minutesLeft % 60}m left"
                         } else " · currently dark (calculated)"
                         Text(
@@ -703,7 +763,6 @@ private fun HomeScreen(
             }
         }
 
-        Text(report.summary, style = MaterialTheme.typography.bodyLarge)
         Text(
             "Checked from stored capability state. Nothing here needs a network connection.",
             style = MaterialTheme.typography.bodyMedium
@@ -769,9 +828,6 @@ private fun HomeScreen(
         HorizontalDivider()
 
         Text("Go to", style = MaterialTheme.typography.titleMedium)
-        NavButton("Emergency guidance", "Step-by-step help, available offline") {
-            onNavigate(Destination.EMERGENCY)
-        }
         NavButton("Field", "Maps, GPS and waypoints — shows what is available") {
             onNavigate(Destination.FIELD)
         }
@@ -814,6 +870,49 @@ private fun NavButton(title: String, subtitle: String, onClick: () -> Unit) {
 }
 
 /**
+ * Text-first amber SAMPLE badge. The words carry the meaning; colour is only
+ * reinforcement so the label stays readable for colour-blind users and TalkBack.
+ */
+@Composable
+private fun SampleBadge(text: String = "SAMPLE - unreviewed") {
+    val amber = warningTextColor()
+    Surface(
+        shape = RoundedCornerShape(4.dp),
+        color = amber.copy(alpha = 0.16f),
+        contentColor = amber,
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.labelSmall,
+        )
+    }
+}
+
+/**
+ * Compact "what is missing" line shown directly under the readiness heading, so
+ * the summary and every missing item are visible before the long status list.
+ */
+@Composable
+private fun ReadinessMissingLine(rows: List<ReadinessRow>) {
+    val missing = rows.filter { it.status == ReadinessStatus.FAIL }
+    val attention = rows.filter { it.status == ReadinessStatus.WARN || it.status == ReadinessStatus.UNKNOWN }
+    val text = buildString {
+        if (missing.isEmpty()) append("No essential checks are missing.")
+        else append("${missing.size} not ready: ${missing.joinToString { it.displayName }}")
+        if (attention.isNotEmpty()) {
+            append(if (missing.isEmpty()) "Needs attention: " else " · Needs attention: ")
+            append(attention.joinToString { it.displayName })
+        }
+    }
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = if (missing.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else warningTextColor(),
+    )
+}
+
+/**
  * One shared status row for readiness/capability lists (Home, Field, Disaster, Settings).
  *
  * The status is carried by the icon *shape* and by text (the icon's content description
@@ -832,7 +931,8 @@ internal fun StatusRow(kind: StatusKind, label: String, detail: String) {
     val tint = when (kind) {
         StatusKind.READY -> SuccessGreen
         StatusKind.ATTENTION -> warningTextColor()
-        StatusKind.NOT_READY -> MaterialTheme.colorScheme.error
+        // Amber, never danger red: red stays reserved for emergency affordances.
+        StatusKind.NOT_READY -> warningTextColor()
         StatusKind.UNKNOWN, StatusKind.INFO -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     Row(
@@ -874,6 +974,8 @@ private val lostOutdoorsQuestions = listOf(
 @Composable
 private fun EmergencyScreen(
     initialCategory: String?,
+    resetSignal: Int = 0,
+    onCategoryOpenChanged: (Boolean) -> Unit = {},
     container: AppContainer? = null,
     activeSituation: Situation?,
     onClearCategory: () -> Unit,
@@ -890,11 +992,7 @@ private fun EmergencyScreen(
     var session by remember { mutableStateOf<EmergencySession>(EmergencySession.Idle) }
     val activeSituationId = activeSituation?.id
 
-    // Android back inside a category (assessment questionnaire or procedure
-    // stepper) returns to the category list instead of leaving the tab. This
-    // handler is composed after the app-level one, so it takes priority; open
-    // dialogs are separate windows and still dismiss themselves first.
-    BackHandler(enabled = category != null) {
+    fun clearToCategories() {
         category = null
         stepIndex = 0
         answers = mutableListOf()
@@ -902,6 +1000,26 @@ private fun EmergencyScreen(
         onProgress("")
         onClearCategory()
     }
+
+    // The app shell uses this to decide what the top-bar back icon means.
+    LaunchedEffect(category) { onCategoryOpenChanged(category != null) }
+
+    // Re-tapping the current Emergency tab (or top-bar back inside a category)
+    // bumps the signal. Only a CHANGE resets: a restored signal after rotation
+    // must not close the category the user is in.
+    var lastResetSignal by remember { mutableStateOf(resetSignal) }
+    LaunchedEffect(resetSignal) {
+        if (resetSignal != lastResetSignal) {
+            lastResetSignal = resetSignal
+            if (category != null) clearToCategories()
+        }
+    }
+
+    // Android back inside a category (assessment questionnaire or procedure
+    // stepper) returns to the category list instead of leaving the tab. This
+    // handler is composed after the app-level one, so it takes priority; open
+    // dialogs are separate windows and still dismiss themselves first.
+    BackHandler(enabled = category != null) { clearToCategories() }
 
     // Process-death resume: restore the persisted assessment progress (Room v3
     // situations.progress) for the ACTIVE situation, so the questionnaire resumes
@@ -936,10 +1054,7 @@ private fun EmergencyScreen(
     val record = repoRecord ?: sampleRecord
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+        modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Emergency", style = MaterialTheme.typography.titleLarge)
@@ -948,119 +1063,122 @@ private fun EmergencyScreen(
             style = MaterialTheme.typography.bodyLarge
         )
 
-        if (category == null) {
-            CategoryTile("Lost outdoors", "Stop, assess, call for help", Icons.Filled.Explore) { category = it }
-            CategoryTile("Bleeding", "Call emergency services first, then pressure", Icons.Filled.MedicalServices) { category = it }
-            CategoryTile("Power cut", "Keep warm, signal, conserve battery", Icons.Filled.PowerSettingsNew) { category = it }
-        } else if (category == "Lost outdoors" && stepIndex < lostOutdoorsQuestions.size) {
-            val q = lostOutdoorsQuestions[stepIndex]
-            Text("Question ${stepIndex + 1} of ${lostOutdoorsQuestions.size}", style = MaterialTheme.typography.bodyMedium)
-            QuestionProgressIndicator(total = lostOutdoorsQuestions.size, currentIndex = stepIndex)
-            Text(q.prompt, style = MaterialTheme.typography.titleMedium)
-            for (opt in q.options) {
-                Button(
-                    onClick = {
-                        // Create-or-restore persisted situation on first answer; checkpoint per answer.
-                        // Persist the first answer's progress together with creation: the
-                        // activeSituation flow has not emitted yet at this point, so the
-                        // onProgress(...) call below would be a no-op (device gap 2026-12-13).
-                        val isFirstAnswer = answers.isEmpty()
-                        answers = answers.toMutableList().apply { add(opt) }
-                        if (isFirstAnswer) onCreateOrRestore("Lost outdoors", SessionProgress.encode(stepIndex + 1, answers))
-                        val started = if (session is EmergencySession.Idle) {
-                            EmergencySessionMachine.reduce(session, EmergencyEvent.BeginAssessment)
-                        } else session
-                        session = EmergencySessionMachine.reduce(
-                            started, EmergencyEvent.Answer(QuestionId.entries[stepIndex.coerceIn(0, 3)], opt),
-                        )
-                        onCheckpoint("assessment-answer-${stepIndex + 1}: $opt", stepIndex)
-                        stepIndex++
-                        onProgress(SessionProgress.encode(stepIndex, answers))
-                    },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                ) { Text(opt) }
-            }
-        } else if (record != null) {
-            LaunchedEffect(record.id) {
-                if (session !is EmergencySession.PresentingStep && session !is EmergencySession.Paused) {
-                    session = EmergencySessionMachine.reduce(
-                        session, EmergencyEvent.BeginSteps(record.id, record.steps.size),
+        // Separate scroll state for each state (category list / assessment question
+        // / category detail): key() replaces the scroll state whenever the state
+        // changes, so entering a category always starts at the top and never
+        // inherits the list offset (the intro and call banner used to clip away).
+        key(category, stepIndex) {
+            Column(
+                modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (category != null) {
+                    OutlinedButton(
+                        onClick = { clearToCategories() },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) { Text("Back to categories") }
+                }
+
+                if (category == null) {
+                    CategoryTile("Lost outdoors", "Stop, assess, call for help", Icons.Filled.Explore) { category = it }
+                    CategoryTile("Bleeding", "Call emergency services first, then pressure", Icons.Filled.MedicalServices) { category = it }
+                    CategoryTile("Power cut", "Keep warm, signal, conserve battery", Icons.Filled.PowerSettingsNew) { category = it }
+                } else if (category == "Lost outdoors" && stepIndex < lostOutdoorsQuestions.size) {
+                    val q = lostOutdoorsQuestions[stepIndex]
+                    Text("Question ${stepIndex + 1} of ${lostOutdoorsQuestions.size}", style = MaterialTheme.typography.bodyMedium)
+                    QuestionProgressIndicator(total = lostOutdoorsQuestions.size, currentIndex = stepIndex)
+                    Text(q.prompt, style = MaterialTheme.typography.titleMedium)
+                    for (opt in q.options) {
+                        Button(
+                            onClick = {
+                                // Create-or-restore persisted situation on first answer; checkpoint per answer.
+                                // Persist the first answer's progress together with creation: the
+                                // activeSituation flow has not emitted yet at this point, so the
+                                // onProgress(...) call below would be a no-op (device gap 2026-12-13).
+                                val isFirstAnswer = answers.isEmpty()
+                                answers = answers.toMutableList().apply { add(opt) }
+                                if (isFirstAnswer) onCreateOrRestore("Lost outdoors", SessionProgress.encode(stepIndex + 1, answers))
+                                val started = if (session is EmergencySession.Idle) {
+                                    EmergencySessionMachine.reduce(session, EmergencyEvent.BeginAssessment)
+                                } else session
+                                session = EmergencySessionMachine.reduce(
+                                    started, EmergencyEvent.Answer(QuestionId.entries[stepIndex.coerceIn(0, 3)], opt),
+                                )
+                                onCheckpoint("assessment-answer-${stepIndex + 1}: $opt", stepIndex)
+                                stepIndex++
+                                onProgress(SessionProgress.encode(stepIndex, answers))
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                        ) { Text(opt) }
+                    }
+                } else if (record != null) {
+                    LaunchedEffect(record.id) {
+                        if (session !is EmergencySession.PresentingStep && session !is EmergencySession.Paused) {
+                            session = EmergencySessionMachine.reduce(
+                                session, EmergencyEvent.BeginSteps(record.id, record.steps.size),
+                            )
+                        }
+                    }
+                    if (category == "Bleeding") {
+                        // Escalation-first screen: call banner appears BEFORE any steps.
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text("Call 999 / 112 first", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "Do not delay the emergency call to read the steps below. " +
+                                        "These are SAMPLE, unreviewed general steps only.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                        }
+                    }
+                    InstructionStepper(
+                        record = record,
+                        onStepAdvance = { idx ->
+                            session = EmergencySessionMachine.reduce(session, EmergencyEvent.NextStep)
+                            onCheckpoint("stepper-advance-${record.id}", idx)
+                        },
+                        onStepBack = {
+                            session = EmergencySessionMachine.reduce(session, EmergencyEvent.PreviousStep)
+                        },
+                        onDone = {
+                            session = EmergencySessionMachine.reduce(session, EmergencyEvent.Close("steps-completed"))
+                            clearToCategories()
+                        }
                     )
                 }
-            }
-            if (category == "Bleeding") {
-                // Escalation-first screen: call banner appears BEFORE any steps.
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text("Call 999 / 112 first", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Do not delay the emergency call to read the steps below. " +
-                                "These are SAMPLE, unreviewed general steps only.",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+
+                // Stage-3 session machine pause/resume (answers/progress preserved across pause).
+                when (session) {
+                    is EmergencySession.Assessing, is EmergencySession.PresentingStep ->
+                        OutlinedButton(onClick = { session = EmergencySessionMachine.reduce(session, EmergencyEvent.Pause) }) {
+                            Text("Pause emergency session")
+                        }
+                    is EmergencySession.Paused ->
+                        OutlinedButton(onClick = { session = EmergencySessionMachine.reduce(session, EmergencyEvent.Resume) }) {
+                            Text("Resume emergency session (answers kept)")
+                        }
+                    else -> Unit
+                }
+
+                activeSituation?.let { s ->
+                    HorizontalDivider()
+                    Text("Active situation: ${s.title} (${UiLabels.situationState(s.state)})", style = MaterialTheme.typography.bodyMedium)
+                    if (s.state == SituationState.ACTIVE) {
+                        OutlinedButton(onClick = { onTransition(SituationState.PAUSED) }) { Text("Pause situation") }
+                    } else if (s.state == SituationState.PAUSED) {
+                        OutlinedButton(onClick = { onTransition(SituationState.ACTIVE) }) { Text("Resume situation") }
                     }
+                    OutlinedButton(onClick = {
+                        onTransition(SituationState.CLOSED)
+                        clearToCategories()
+                    }) { Text("Close situation") }
                 }
+
             }
-            InstructionStepper(
-                record = record,
-                onStepAdvance = { idx ->
-                    session = EmergencySessionMachine.reduce(session, EmergencyEvent.NextStep)
-                    onCheckpoint("stepper-advance-${record.id}", idx)
-                },
-                onStepBack = {
-                    session = EmergencySessionMachine.reduce(session, EmergencyEvent.PreviousStep)
-                },
-                onDone = {
-                    session = EmergencySessionMachine.reduce(session, EmergencyEvent.Close("steps-completed"))
-                    session = EmergencySession.Idle
-                    category = null
-                    stepIndex = 0
-                    answers = mutableListOf()
-                    onProgress("")
-                    onClearCategory()
-                }
-            )
-        }
-
-        // Stage-3 session machine pause/resume (answers/progress preserved across pause).
-        when (session) {
-            is EmergencySession.Assessing, is EmergencySession.PresentingStep ->
-                OutlinedButton(onClick = { session = EmergencySessionMachine.reduce(session, EmergencyEvent.Pause) }) {
-                    Text("Pause emergency session")
-                }
-            is EmergencySession.Paused ->
-                OutlinedButton(onClick = { session = EmergencySessionMachine.reduce(session, EmergencyEvent.Resume) }) {
-                    Text("Resume emergency session (answers kept)")
-                }
-            else -> Unit
-        }
-
-        activeSituation?.let { s ->
-            HorizontalDivider()
-            Text("Active situation: ${s.title} (${UiLabels.situationState(s.state)})", style = MaterialTheme.typography.bodyMedium)
-            if (s.state == SituationState.ACTIVE) {
-                OutlinedButton(onClick = { onTransition(SituationState.PAUSED) }) { Text("Pause situation") }
-            } else if (s.state == SituationState.PAUSED) {
-                OutlinedButton(onClick = { onTransition(SituationState.ACTIVE) }) { Text("Resume situation") }
-            }
-            OutlinedButton(onClick = {
-                onProgress("")
-                onTransition(SituationState.CLOSED)
-                category = null; stepIndex = 0; answers = mutableListOf()
-            }) { Text("Close situation") }
-        }
-
-        if (category != null && category != "Lost outdoors") {
-            OutlinedButton(onClick = {
-                category = null
-                stepIndex = 0
-                answers = mutableListOf()
-                onProgress("")
-                onClearCategory()
-            }) { Text("Back to categories") }
         }
     }
 }
@@ -1072,14 +1190,19 @@ private fun EmergencyScreen(
  * ("n of m answered") so it is never carried by colour alone.
  */
 @Composable
-private fun QuestionProgressIndicator(total: Int, currentIndex: Int) {
+private fun QuestionProgressIndicator(
+    total: Int,
+    currentIndex: Int,
+    progressLabel: (answered: Int, total: Int) -> String =
+        { answered, count -> "Question progress: $answered of $count answered" },
+) {
     val segments = remember(total, currentIndex) { QuestionProgress.segments(total, currentIndex) }
     val answered = segments.count { it == QuestionProgressSegment.ANSWERED }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .semantics(mergeDescendants = true) {
-                contentDescription = "Question progress: $answered of $total answered"
+                contentDescription = progressLabel(answered, total)
             },
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1145,14 +1268,18 @@ private fun InstructionStepper(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(record.title, style = MaterialTheme.typography.titleLarge)
 
-        // Source + SAMPLE chip (text-first)
+        // Source + SAMPLE chip (text-first). sourceOrg already starts with
+        // "SAMPLE" for bundled content, so the chip must not repeat the word.
+        val source = record.sourceOrg.trim()
         val chipText = when (record.reviewStatus) {
             com.manicpanic82.survivor.domain.ReviewStatus.SAMPLE_UNREVIEWED ->
-                "SAMPLE — unreviewed · ${record.sourceOrg} · v${record.version}"
+                if (source.startsWith("SAMPLE", ignoreCase = true))
+                    "$source · unreviewed · v${record.version}"
+                else "SAMPLE - unreviewed · $source · v${record.version}"
             com.manicpanic82.survivor.domain.ReviewStatus.STALE ->
-                "STALE — re-check before relying · ${record.sourceOrg}"
+                "STALE — re-check before relying · $source"
             com.manicpanic82.survivor.domain.ReviewStatus.REVIEWED ->
-                "Reviewed · ${record.sourceOrg}"
+                "Reviewed · $source"
         }
         Card(modifier = Modifier.fillMaxWidth()) {
             Text(chipText, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
@@ -1179,6 +1306,13 @@ private fun InstructionStepper(
         }
 
         Text("Step ${index + 1} of ${steps.size}", style = MaterialTheme.typography.bodyMedium)
+        // Same segmented indicator as the assessment questionnaire - one visual
+        // language for "where am I in a sequence".
+        QuestionProgressIndicator(
+            total = steps.size,
+            currentIndex = index,
+            progressLabel = { done, total -> "Procedure progress: $done of $total steps completed" },
+        )
         Text(
             steps[index],
             style = MaterialTheme.typography.headlineSmall,
@@ -1250,6 +1384,7 @@ private fun FieldScreen(
     var bearingPlan by remember { mutableStateOf<RoutePlan?>(null) }
     var bearingError by remember { mutableStateOf<String?>(null) }
     var bearingForWaypoint by remember { mutableStateOf<String?>(null) }
+    var showCapabilities by remember { mutableStateOf(false) }
     // Stage 5 (Phase 8): nearby prototype form state. Stage 6: messages persist
     // durably (Room v2 nearby_messages); behaviour/UI copy unchanged.
     var nearbyKind by remember { mutableStateOf(NearbyKind.HELP_REQUEST) }
@@ -1271,9 +1406,9 @@ private fun FieldScreen(
     LaunchedEffect(latestSnapshot?.capturedAt) {
         if (lastFix == null && latestSnapshot != null) {
             val s = latestSnapshot
-            lastFix = LocationFix(s.latitude, s.longitude, s.accuracyM,
-                (System.currentTimeMillis() - s.capturedAt).coerceAtLeast(0L), s.provider, s.isMock, s.quality, s.capturedAt)
-            locationFixText = "±${s.accuracyM.toInt()} m · saved snapshot · ${s.provider} · ${UiLabels.locationQuality(s.quality)}" +
+            val ageMs = (System.currentTimeMillis() - s.capturedAt).coerceAtLeast(0L)
+            lastFix = LocationFix(s.latitude, s.longitude, s.accuracyM, ageMs, s.provider, s.isMock, s.quality, s.capturedAt)
+            locationFixText = "±${s.accuracyM.toInt()} m · age ${ageMs / 1000}s · saved snapshot · ${s.provider} · ${UiLabels.locationQuality(s.quality)}" +
                 (if (s.isMock) " · mock location" else "")
         }
     }
@@ -1340,61 +1475,12 @@ private fun FieldScreen(
             style = MaterialTheme.typography.bodyMedium
         )
 
-        for (row in report.rows) {
-            StatusRow(
-                kind = StatusLabels.fromReadiness(row.status),
-                label = row.displayName,
-                detail = row.detail
-            )
-        }
-
-        HorizontalDivider()
-
         Button(onClick = { showRationale = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
             Text("Use my location")
         }
         locationStatus?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         locationFixText?.let { Text("Fix: $it", style = MaterialTheme.typography.bodyLarge) }
         Text("Coordinates are shown as accuracy, age and provider. Bearing below is straight-line only — never a route.", style = MaterialTheme.typography.bodySmall)
-
-        // Phase 6 compass: collected only while Field is shown; sensor unregisters on leaving.
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Compass", style = MaterialTheme.typography.titleMedium)
-                if (!compass.available || compass.headingDeg == null) {
-                    Text("Compass unavailable on this device", style = MaterialTheme.typography.bodyLarge)
-                    Text(compass.message ?: "No compass sensor was found. Survivor does not invent a heading.", style = MaterialTheme.typography.bodyMedium)
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "${compass.headingDeg!!.toInt().toString().padStart(3, '0')}°",
-                            style = MaterialTheme.typography.displayMedium,
-                        )
-                        Text(compass.cardinalText ?: "", style = MaterialTheme.typography.headlineSmall)
-                    }
-                    Text("Heading from device sensor · accuracy: ${UiLabels.compassAccuracy(compass.accuracy)}", style = MaterialTheme.typography.bodyMedium)
-                    if (compass.accuracy == CompassAccuracy.UNCALIBRATED || compass.accuracy == CompassAccuracy.LOW) {
-                        Text(
-                            "Uncalibrated compass — move the phone in a figure-of-eight away from metal and magnets, then re-check.",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                }
-            }
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("No map pack installed", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "Offline maps arrive with downloaded regional packs (provider not yet selected — spike S2 deferred). " +
-                        "Until then, Field shows capability state, compass, and your waypoints. " +
-                        "With a GPS fix and a waypoint with coordinates, Survivor shows a straight-line bearing — " +
-                        "never a fabricated route.",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
-        }
 
         Text("Manual waypoints", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(
@@ -1506,30 +1592,44 @@ private fun FieldScreen(
             }
         }
 
-        // Stage 5 (Phase 8, spike S4): nearby message protocol prototype. No radio
-        // session exists yet — messages queue on this phone only, honestly labelled.
+        // Stage 5 (Phase 8): nearby message queue. No radio session exists yet -
+        // messages stay on this phone only and are labelled as such.
         HorizontalDivider()
-        Text("Nearby messages (prototype)", style = MaterialTheme.typography.titleMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Nearby messages", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            QueuedCountBadge(count = nearbyMessages.count { it.state == NearbyState.QUEUED })
+        }
         val probeState = container.bluetoothProbeProvider.capability()
         val probeText = when (probeState) {
-            is CapabilityState.Available -> "Bluetooth available (probe only)"
-            is CapabilityState.Degraded -> probeState.detail
-            is CapabilityState.Unavailable -> probeState.detail
+            is CapabilityState.Available -> "Bluetooth is available on this phone."
+            is CapabilityState.Degraded -> plainNearbyCapability(probeState.detail)
+            is CapabilityState.Unavailable -> plainNearbyCapability(probeState.detail)
         }
         Text(probeText, style = MaterialTheme.typography.bodySmall)
         Text(
-            "No device paired — messages stay queued on this phone. " +
-                "Bluetooth/Wi-Fi Direct short-range exchange is not enabled in this build (spike S4 deferred); " +
-                "nothing is scanned, paired or connected.",
+            "Short-range messaging isn't available in this version. Messages stay on this phone. " +
+                "Nothing is scanned, paired or connected.",
             style = MaterialTheme.typography.bodyMedium,
         )
         Text("Message type", style = MaterialTheme.typography.bodyMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (k in NearbyKind.entries) {
-                if (k == nearbyKind) {
-                    Button(onClick = { nearbyKind = k }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(UiLabels.nearbyKind(k)) }
-                } else {
-                    OutlinedButton(onClick = { nearbyKind = k }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(UiLabels.nearbyKind(k)) }
+        // 2x2 grid with short labels: nothing wraps badly at 360dp / 200% font scale.
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (rowKinds in NearbyKind.entries.chunked(2)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (k in rowKinds) {
+                        val modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        val label = UiLabels.nearbyKindShort(k)
+                        if (k == nearbyKind) {
+                            Button(onClick = { nearbyKind = k }, modifier = modifier) { Text(label) }
+                        } else {
+                            OutlinedButton(onClick = { nearbyKind = k }, modifier = modifier) { Text(label) }
+                        }
+                    }
+                    if (rowKinds.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
         }
@@ -1542,14 +1642,33 @@ private fun FieldScreen(
             singleLine = false,
             maxLines = 3,
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(checked = nearbyIncludeLocation, onCheckedChange = { nearbyIncludeLocation = it })
-            Column {
+        // Whole row toggles: one merged TalkBack node announcing the label,
+        // the explanation and the checkbox state - not an unlabelled checkbox.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .toggleable(
+                    value = nearbyIncludeLocation,
+                    role = Role.Checkbox,
+                    onValueChange = { nearbyIncludeLocation = it },
+                )
+                .semantics(mergeDescendants = true) {},
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(checked = nearbyIncludeLocation, onCheckedChange = null)
+            Column(modifier = Modifier.padding(start = 8.dp)) {
                 Text("Include my last location", style = MaterialTheme.typography.bodyLarge)
                 Text(
-                    "Off by default. Only tick this if you want your last GPS fix (with accuracy) stored with the queued message on this phone.",
+                    "Off by default. Your last GPS fix is stored with the queued message on this phone only.",
                     style = MaterialTheme.typography.bodySmall,
                 )
+                lastFix?.let { fix ->
+                    Text(
+                        "Will include: ±${fix.accuracyM.toInt()} m · age ${(fix.ageMs / 1000)}s",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
         }
         Button(
@@ -1587,10 +1706,10 @@ private fun FieldScreen(
             },
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
             enabled = nearbyText.isNotBlank(),
-        ) { Text("Queue message") }
+        ) { Text("Save to queue (stays on this phone)") }
         if (nearbyText.isBlank()) {
             Text(
-                "Type a message above to queue it on this phone.",
+                "Type a message above to save it to the queue. Nothing is sent.",
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -1612,6 +1731,85 @@ private fun FieldScreen(
                 }
             }
         }
+
+        HorizontalDivider()
+
+        // Phase 6 compass: collected only while Field is shown; sensor unregisters on leaving.
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Compass", style = MaterialTheme.typography.titleMedium)
+                if (!compass.available || compass.headingDeg == null) {
+                    Text("Compass unavailable on this device", style = MaterialTheme.typography.bodyLarge)
+                    Text(compass.message ?: "No compass sensor was found. Survivor does not invent a heading.", style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${compass.headingDeg!!.toInt().toString().padStart(3, '0')}°",
+                            style = MaterialTheme.typography.displayMedium,
+                        )
+                        Text(compass.cardinalText ?: "", style = MaterialTheme.typography.headlineSmall)
+                    }
+                    Text("Heading from device sensor · accuracy: ${UiLabels.compassAccuracy(compass.accuracy)}", style = MaterialTheme.typography.bodyMedium)
+                    if (compass.accuracy == CompassAccuracy.UNCALIBRATED || compass.accuracy == CompassAccuracy.LOW) {
+                        Text(
+                            "Uncalibrated compass — move the phone in a figure-of-eight away from metal and magnets, then re-check.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("No map pack installed", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Offline maps aren't available in this version. Field shows what the phone can do, " +
+                        "the compass, and your waypoints. With a GPS fix and a waypoint with coordinates, " +
+                        "Survivor shows a straight-line bearing — never a fabricated route.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        }
+
+        // The seven capability rows stay available but collapsed: detail on demand
+        // instead of pushing the actions off the first screen.
+        val readyCount = report.rows.count { it.status == ReadinessStatus.PASS }
+        val problemCount = report.rows.count { it.status != ReadinessStatus.PASS }
+        Card(
+            onClick = { showCapabilities = !showCapabilities },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Capability check", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "$readyCount of ${report.rows.size} ready" +
+                                if (problemCount > 0) " · $problemCount not ready" else "",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    Icon(
+                        imageVector = if (showCapabilities) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = if (showCapabilities) "Hide details" else "Show details",
+                    )
+                }
+                if (showCapabilities) {
+                    for (row in report.rows) {
+                        StatusRow(
+                            kind = StatusLabels.fromReadiness(row.status),
+                            label = row.displayName,
+                            detail = row.detail
+                        )
+                    }
+                }
+            }
+        }
     }
     if (showRationale) {
         AlertDialog(
@@ -1627,6 +1825,34 @@ private fun FieldScreen(
             dismissButton = { TextButton(onClick = { showRationale = false }) { Text("Not now") } },
         )
     }
+}
+
+/** Small text chip next to the Nearby section title: how many messages are queued. */
+@Composable
+private fun QueuedCountBadge(count: Int) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    ) {
+        Text(
+            "$count queued",
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.labelSmall,
+        )
+    }
+}
+
+/**
+ * Plain-language nearby capability: the platform detail is technical, the
+ * user-facing limit is not. Never implies that anything was sent.
+ */
+private fun plainNearbyCapability(detail: String): String = when {
+    detail.contains("turned off", ignoreCase = true) ->
+        "Bluetooth is turned off on this phone. Survivor does not turn it on or scan for devices."
+    detail.contains("not present", ignoreCase = true) ->
+        "This phone has no Bluetooth. Messages can still be saved on this phone."
+    else -> "Bluetooth is available, but Survivor does not scan or connect in this version."
 }
 
 /**
@@ -2138,8 +2364,6 @@ private fun SettingsScreen(
     onVerifySamplePack: () -> Unit,
     onThemeDark: (Boolean?) -> Unit,
 ) {
-    var reduceMotion by remember { mutableStateOf(false) }
-    var largeTextNote by remember { mutableStateOf(false) }
     var packStatus by remember { mutableStateOf<String?>(null) }
     val report = remember(snapshot) { ReadinessCalculator.calculate(snapshot) }
     val darkChecked = settings.themeDark == true
@@ -2176,21 +2400,32 @@ private fun SettingsScreen(
         Text("Settings", style = MaterialTheme.typography.titleLarge)
 
         Text("Accessibility", style = MaterialTheme.typography.titleMedium)
+        // These two are not wired to anything yet, so they are shown disabled with
+        // an explicit "Not available yet" state - no live no-op toggles ship.
         SettingSwitchRow(
             title = "Reduce motion",
-            subtitle = "Shortens or disables animation. Placeholder in stage 1 — recorded but not yet applied to transitions.",
-            checked = reduceMotion,
-            onCheckedChange = { reduceMotion = it }
+            subtitle = "Survivor follows your system animation settings. Use Android Settings → Accessibility → Remove animations.",
+            checked = false,
+            onCheckedChange = {},
+            enabled = false,
         )
         SettingSwitchRow(
             title = "Large text",
-            subtitle = "Note only in stage 1: Survivor scales with your system font size up to 200%. " +
-                "Use Android Settings → Display → Font size. No in-app override yet.",
-            checked = largeTextNote,
-            onCheckedChange = { largeTextNote = it }
+            subtitle = "Survivor scales with your system font size up to 200%. Use Android Settings → Display → Font size.",
+            checked = false,
+            onCheckedChange = {},
+            enabled = false,
         )
 
         HorizontalDivider()
+
+        Text("Appearance", style = MaterialTheme.typography.titleMedium)
+        SettingSwitchRow(
+            title = "Dark theme",
+            subtitle = "Persisted in DataStore settings. Off follows your system appearance until toggled.",
+            checked = darkChecked,
+            onCheckedChange = { onThemeDark(it) }
+        )
 
         HorizontalDivider()
         Text("Power", style = MaterialTheme.typography.titleMedium)
@@ -2241,15 +2476,9 @@ private fun SettingsScreen(
                     style = MaterialTheme.typography.bodyLarge)
                 packStatus?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 Button(onClick = { packStatus = "Verifying bundled sample pack…"; onVerifySamplePack() },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Download / verify sample pack") }
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Verify bundled sample pack") }
             }
         }
-        SettingSwitchRow(
-            title = "Dark theme",
-            subtitle = "Persisted in DataStore settings. Off follows your system appearance until toggled.",
-            checked = darkChecked,
-            onCheckedChange = { onThemeDark(it) }
-        )
 
         HorizontalDivider()
         Text("Backup", style = MaterialTheme.typography.titleMedium)
@@ -2315,7 +2544,8 @@ private fun SettingSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
@@ -2323,11 +2553,15 @@ private fun SettingSwitchRow(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall)
+            Text(
+                if (enabled) subtitle else "Not available yet. $subtitle",
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            enabled = enabled,
             modifier = Modifier.semantics { contentDescription = title }
         )
     }
