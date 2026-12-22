@@ -5,12 +5,14 @@ import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
 import com.manicpanic82.survivor.domain.backup.IntegrityStatus
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -37,10 +39,13 @@ import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -73,6 +78,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -249,6 +255,13 @@ private fun SurvivorAppContent(container: AppContainer) {
     }
 
     SurvivorTheme(darkTheme = settings.themeDark ?: isSystemInDarkTheme()) {
+        // App-level back: secondary screens and tabs step back to Home before the
+        // system can finish the activity. Dialogs live in their own window and
+        // dismiss themselves first; EmergencyScreen adds its own handler for
+        // category/procedure detail, which takes priority over this one.
+        BackHandler(enabled = destination != Destination.HOME) {
+            destination = Destination.HOME
+        }
         Scaffold(
             topBar = { TopBar(onSettings = { destination = Destination.SETTINGS }) },
             bottomBar = {
@@ -877,6 +890,19 @@ private fun EmergencyScreen(
     var session by remember { mutableStateOf<EmergencySession>(EmergencySession.Idle) }
     val activeSituationId = activeSituation?.id
 
+    // Android back inside a category (assessment questionnaire or procedure
+    // stepper) returns to the category list instead of leaving the tab. This
+    // handler is composed after the app-level one, so it takes priority; open
+    // dialogs are separate windows and still dismiss themselves first.
+    BackHandler(enabled = category != null) {
+        category = null
+        stepIndex = 0
+        answers = mutableListOf()
+        session = EmergencySession.Idle
+        onProgress("")
+        onClearCategory()
+    }
+
     // Process-death resume: restore the persisted assessment progress (Room v3
     // situations.progress) for the ACTIVE situation, so the questionnaire resumes
     // at the saved question instead of restarting at Question 1.
@@ -923,12 +949,13 @@ private fun EmergencyScreen(
         )
 
         if (category == null) {
-            CategoryTile("Lost outdoors", "Stop, assess, call for help") { category = it }
-            CategoryTile("Bleeding", "Call emergency services first, then pressure") { category = it }
-            CategoryTile("Power cut", "Keep warm, signal, conserve battery") { category = it }
+            CategoryTile("Lost outdoors", "Stop, assess, call for help", Icons.Filled.Explore) { category = it }
+            CategoryTile("Bleeding", "Call emergency services first, then pressure", Icons.Filled.MedicalServices) { category = it }
+            CategoryTile("Power cut", "Keep warm, signal, conserve battery", Icons.Filled.PowerSettingsNew) { category = it }
         } else if (category == "Lost outdoors" && stepIndex < lostOutdoorsQuestions.size) {
             val q = lostOutdoorsQuestions[stepIndex]
             Text("Question ${stepIndex + 1} of ${lostOutdoorsQuestions.size}", style = MaterialTheme.typography.bodyMedium)
+            QuestionProgressIndicator(total = lostOutdoorsQuestions.size, currentIndex = stepIndex)
             Text(q.prompt, style = MaterialTheme.typography.titleMedium)
             for (opt in q.options) {
                 Button(
@@ -1038,8 +1065,44 @@ private fun EmergencyScreen(
     }
 }
 
+/**
+ * Compact segmented progress for the assessment questionnaire: one segment per
+ * question, showing answered / current / upcoming. Fixed dp heights keep it
+ * visible at 200% font scale, and the meaning is exposed as accessibility text
+ * ("n of m answered") so it is never carried by colour alone.
+ */
 @Composable
-private fun CategoryTile(title: String, subtitle: String, onSelect: (String) -> Unit) {
+private fun QuestionProgressIndicator(total: Int, currentIndex: Int) {
+    val segments = remember(total, currentIndex) { QuestionProgress.segments(total, currentIndex) }
+    val answered = segments.count { it == QuestionProgressSegment.ANSWERED }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {
+                contentDescription = "Question progress: $answered of $total answered"
+            },
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (segment in segments) {
+            val color = when (segment) {
+                QuestionProgressSegment.ANSWERED -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                QuestionProgressSegment.CURRENT -> MaterialTheme.colorScheme.primary
+                QuestionProgressSegment.UPCOMING -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(if (segment == QuestionProgressSegment.CURRENT) 10.dp else 6.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(color)
+            )
+        }
+    }
+}
+
+@Composable
+private fun CategoryTile(title: String, subtitle: String, icon: ImageVector, onSelect: (String) -> Unit) {
     Card(
         onClick = { onSelect(title) },
         modifier = Modifier
@@ -1048,9 +1111,22 @@ private fun CategoryTile(title: String, subtitle: String, onSelect: (String) -> 
             .semantics { contentDescription = "$title. $subtitle" },
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium)
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            // Decorative: the card's semantics already carry the title and subtitle.
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp),
+            )
+            Column {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(subtitle, style = MaterialTheme.typography.bodyMedium)
+            }
         }
     }
 }
@@ -1512,6 +1588,12 @@ private fun FieldScreen(
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
             enabled = nearbyText.isNotBlank(),
         ) { Text("Queue message") }
+        if (nearbyText.isBlank()) {
+            Text(
+                "Type a message above to queue it on this phone.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         nearbyStatus?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         if (nearbyMessages.isEmpty()) {
             Text("No nearby messages queued yet.", style = MaterialTheme.typography.bodyMedium)
@@ -2210,7 +2292,7 @@ private fun SettingsScreen(
             },
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
             enabled = lastExportFile != null
-        ) { Text("Share exported backup") }
+        ) { Text(if (lastExportFile != null) "Share exported backup" else "Share exported backup — export first") }
         OutlinedButton(
             onClick = { importLauncher.launch(arrayOf("application/json")) },
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
