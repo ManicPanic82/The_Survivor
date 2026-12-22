@@ -112,12 +112,12 @@ fun PreparednessScreen(container: AppContainer) {
                     Button(
                         onClick = { kind = k },
                         modifier = Modifier.weight(1f).heightIn(min = 56.dp),
-                    ) { Text(k.name) }
+                    ) { Text(UiLabels.preparedKind(k)) }
                 } else {
                     OutlinedButton(
                         onClick = { kind = k },
                         modifier = Modifier.weight(1f).heightIn(min = 56.dp),
-                    ) { Text(k.name) }
+                    ) { Text(UiLabels.preparedKind(k)) }
                 }
             }
         }
@@ -400,7 +400,7 @@ private fun PreparedRow(
             } else if (item.expiryEpochDay != null) {
                 Text("Expiry: ${PreparednessLogic.expiryLabel(expiry, days)}", style = MaterialTheme.typography.bodySmall)
             }
-            Text("Kind: ${item.kind.name}${if (item.done) " · done" else ""}", style = MaterialTheme.typography.bodySmall)
+            Text("Kind: ${UiLabels.preparedKind(item.kind)}${if (item.done) " · done" else ""}", style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (showToggle) {
                     OutlinedButton(onClick = onToggle, modifier = Modifier.heightIn(min = 48.dp)) {

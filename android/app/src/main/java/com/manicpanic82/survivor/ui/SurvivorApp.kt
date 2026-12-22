@@ -29,11 +29,16 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Settings
@@ -71,7 +76,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.manicpanic82.survivor.domain.ConnectivityState
 import com.manicpanic82.survivor.SurvivorApplication
@@ -117,7 +122,6 @@ import com.manicpanic82.survivor.domain.PowerLevel
 import com.manicpanic82.survivor.domain.PowerPolicy
 import com.manicpanic82.survivor.domain.PowerSnapshot
 import com.manicpanic82.survivor.domain.ReadinessCalculator
-import com.manicpanic82.survivor.domain.ReadinessStatus
 import com.manicpanic82.survivor.domain.environment.DaylightCalculator
 import com.manicpanic82.survivor.domain.environment.DaylightResult
 import com.manicpanic82.survivor.domain.environment.EnvironmentContextBuilder
@@ -145,6 +149,7 @@ import android.content.pm.PackageManager
 import java.io.File
 import com.manicpanic82.survivor.domain.SituationState
 import com.manicpanic82.survivor.ui.theme.DangerRed
+import com.manicpanic82.survivor.ui.theme.SuccessGreen
 import com.manicpanic82.survivor.ui.theme.emergencyCallRed
 import com.manicpanic82.survivor.ui.theme.warningTextColor
 import java.text.SimpleDateFormat
@@ -392,7 +397,17 @@ private fun SurvivorAppContent(container: AppContainer) {
 @Composable
 private fun TopBar(onSettings: () -> Unit) {
     androidx.compose.material3.TopAppBar(
-        title = { Text("The Survivor") },
+        title = {
+            // Single line and stable at 360dp: the title never wraps onto two lines
+            // and never pushes the settings action off-screen. Ellipsis only if a
+            // future, longer title cannot fit.
+            Text(
+                text = "The Survivor",
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
         actions = {
             IconButton(
                 onClick = onSettings,
@@ -506,20 +521,37 @@ private fun CallConfirmDialog(connectivityState: ConnectivityState, onDismiss: (
             }
         },
         confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
-                    onDismiss()
-                    dialNow(context, "999")
-                }) { Text("Call 999") }
-                Button(onClick = {
-                    onDismiss()
-                    dialNow(context, "112")
-                }) { Text("Call 112") }
+            // Hierarchy: 999 dominant (filled, error red, full width), 112 secondary
+            // (outlined), Not now tertiary (text). The dialler handoff is unchanged:
+            // both call actions only open the phone dialler with the chosen number.
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = {
+                        onDismiss()
+                        dialNow(context, "999")
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) { Text("Call 999", style = MaterialTheme.typography.titleMedium) }
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        dialNow(context, "112")
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text("Call 112") }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text("Not now") }
             }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Not now") }
-        }
     )
 }
 
@@ -604,7 +636,7 @@ private fun HomeScreen(
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        "Low battery — ${powerSnapshot.profile.name}: " +
+                        "Low battery — ${UiLabels.powerLevel(powerSnapshot.profile)}: " +
                             "${powerSnapshot.levelPercent?.let { "$it%" } ?: "level unknown"}" +
                             if (powerSnapshot.powerSaveMode) " · battery saver on" else "",
                         style = MaterialTheme.typography.bodyLarge,
@@ -681,14 +713,9 @@ private fun HomeScreen(
 
         Text("What is ready, what is not", style = MaterialTheme.typography.titleMedium)
         for (row in report.rows) {
-            ReadinessRowView(
-                symbol = when (row.status) {
-                    ReadinessStatus.PASS -> "✓"
-                    ReadinessStatus.WARN -> "▲"
-                    ReadinessStatus.FAIL -> "✕"
-                    ReadinessStatus.UNKNOWN -> "?"
-                },
-                name = row.displayName,
+            StatusRow(
+                kind = StatusLabels.fromReadiness(row.status),
+                label = row.displayName,
                 detail = row.detail
             )
         }
@@ -697,7 +724,7 @@ private fun HomeScreen(
         activeSituation?.let { situation ->
             HorizontalDivider()
             Text("Proposed tasks", style = MaterialTheme.typography.titleMedium)
-            Text("For active situation: ${situation.title} (${situation.state.name})", style = MaterialTheme.typography.bodyMedium)
+            Text("For active situation: ${situation.title} (${UiLabels.situationState(situation.state)})", style = MaterialTheme.typography.bodyMedium)
             val guidanceRecord = remember(situation.title) {
                 DeterministicSearch.search(situation.title).firstOrNull()?.record
             }
@@ -716,7 +743,7 @@ private fun HomeScreen(
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(task.title, style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                "${task.kind} · ${task.state.name}" + (task.provenanceRef?.let { " · $it" } ?: "") +
+                                "${task.kind} · ${UiLabels.taskState(task.state)}" + (task.provenanceRef?.let { " · $it" } ?: "") +
                                     (task.note?.let { " · $it" } ?: ""),
                                 style = MaterialTheme.typography.bodySmall,
                             )
@@ -773,24 +800,49 @@ private fun NavButton(title: String, subtitle: String, onClick: () -> Unit) {
     }
 }
 
+/**
+ * One shared status row for readiness/capability lists (Home, Field, Disaster, Settings).
+ *
+ * The status is carried by the icon *shape* and by text (the icon's content description
+ * plus the visible label/detail) - never by colour alone. [StatusKind] is mapped from
+ * domain results by [StatusLabels] so the semantics are unit-tested without Compose.
+ */
 @Composable
-internal fun ReadinessRowView(symbol: String, name: String, detail: String) {
+internal fun StatusRow(kind: StatusKind, label: String, detail: String) {
+    val icon = when (kind) {
+        StatusKind.READY -> Icons.Filled.CheckCircle
+        StatusKind.ATTENTION -> Icons.Filled.Warning
+        StatusKind.NOT_READY -> Icons.Filled.Error
+        StatusKind.UNKNOWN -> Icons.AutoMirrored.Filled.Help
+        StatusKind.INFO -> Icons.Filled.Info
+    }
+    val tint = when (kind) {
+        StatusKind.READY -> SuccessGreen
+        StatusKind.ATTENTION -> warningTextColor()
+        StatusKind.NOT_READY -> MaterialTheme.colorScheme.error
+        StatusKind.UNKNOWN, StatusKind.INFO -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.Top,
     ) {
-        Text(
-            text = symbol,
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.size(32.dp),
-            textAlign = TextAlign.Center
+        Icon(
+            imageVector = icon,
+            contentDescription = StatusLabels.contentDescription(kind),
+            tint = tint,
+            modifier = Modifier.padding(top = 2.dp).size(24.dp),
         )
+        Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(name, style = MaterialTheme.typography.bodyLarge)
-            Text(detail, style = MaterialTheme.typography.bodyMedium)
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                detail,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -961,7 +1013,7 @@ private fun EmergencyScreen(
 
         activeSituation?.let { s ->
             HorizontalDivider()
-            Text("Active situation: ${s.title} (${s.state.name})", style = MaterialTheme.typography.bodyMedium)
+            Text("Active situation: ${s.title} (${UiLabels.situationState(s.state)})", style = MaterialTheme.typography.bodyMedium)
             if (s.state == SituationState.ACTIVE) {
                 OutlinedButton(onClick = { onTransition(SituationState.PAUSED) }) { Text("Pause situation") }
             } else if (s.state == SituationState.PAUSED) {
@@ -1145,7 +1197,7 @@ private fun FieldScreen(
             val s = latestSnapshot
             lastFix = LocationFix(s.latitude, s.longitude, s.accuracyM,
                 (System.currentTimeMillis() - s.capturedAt).coerceAtLeast(0L), s.provider, s.isMock, s.quality, s.capturedAt)
-            locationFixText = "±${s.accuracyM.toInt()} m · saved snapshot · ${s.provider} · ${s.quality.name}" +
+            locationFixText = "±${s.accuracyM.toInt()} m · saved snapshot · ${s.provider} · ${UiLabels.locationQuality(s.quality)}" +
                 (if (s.isMock) " · mock location" else "")
         }
     }
@@ -1172,9 +1224,9 @@ private fun FieldScreen(
                 is AppResult.Success -> {
                     val fix = result.data
                     lastFix = fix
-                    locationFixText = "±${fix.accuracyM.toInt()} m · age ${(fix.ageMs / 1000)}s · ${fix.provider} · ${fix.quality.name}" +
+                    locationFixText = "±${fix.accuracyM.toInt()} m · age ${(fix.ageMs / 1000)}s · ${fix.provider} · ${UiLabels.locationQuality(fix.quality)}" +
                         (if (fix.isMock) " · mock location" else "")
-                    locationStatus = "Location fix found (${fix.quality.name})."
+                    locationStatus = "Location fix found (${UiLabels.locationQuality(fix.quality)})."
                     val now = System.currentTimeMillis()
                     container.locationSnapshotRepository.save(LocationSnapshotRecord(
                         id = UUID.randomUUID().toString(), latitude = fix.latitude, longitude = fix.longitude,
@@ -1213,14 +1265,9 @@ private fun FieldScreen(
         )
 
         for (row in report.rows) {
-            ReadinessRowView(
-                symbol = when (row.status) {
-                    ReadinessStatus.PASS -> "✓"
-                    ReadinessStatus.WARN -> "▲"
-                    ReadinessStatus.FAIL -> "✕"
-                    ReadinessStatus.UNKNOWN -> "?"
-                },
-                name = row.displayName,
+            StatusRow(
+                kind = StatusLabels.fromReadiness(row.status),
+                label = row.displayName,
                 detail = row.detail
             )
         }
@@ -1249,7 +1296,7 @@ private fun FieldScreen(
                         )
                         Text(compass.cardinalText ?: "", style = MaterialTheme.typography.headlineSmall)
                     }
-                    Text("Heading from device sensor · accuracy: ${compass.accuracy.name}", style = MaterialTheme.typography.bodyMedium)
+                    Text("Heading from device sensor · accuracy: ${UiLabels.compassAccuracy(compass.accuracy)}", style = MaterialTheme.typography.bodyMedium)
                     if (compass.accuracy == CompassAccuracy.UNCALIBRATED || compass.accuracy == CompassAccuracy.LOW) {
                         Text(
                             "Uncalibrated compass — move the phone in a figure-of-eight away from metal and magnets, then re-check.",
@@ -1337,7 +1384,7 @@ private fun FieldScreen(
                     Column(modifier = Modifier.padding(12.dp)) {
                         Text(wp.name, style = MaterialTheme.typography.bodyLarge)
                         Text(
-                            if (wp.latitude != null) "Saved · ${wp.source.name}" else "Manual entry — no coordinates recorded",
+                            if (wp.latitude != null) "Saved · ${UiLabels.waypointSource(wp.source)}" else "Manual entry — no coordinates recorded",
                             style = MaterialTheme.typography.bodySmall)
                         if (bearingDistanceText != null) {
                             Text(bearingDistanceText, style = MaterialTheme.typography.bodyMedium)
@@ -1367,7 +1414,7 @@ private fun FieldScreen(
                         Text("Source: ${plan.source}", style = MaterialTheme.typography.bodyMedium)
                         lastFix?.let { fix ->
                             Text(
-                                "From fix ±${fix.accuracyM.toInt()} m · age ${(fix.ageMs / 1000)}s · ${fix.provider} · ${fix.quality.name}" +
+                                "From fix ±${fix.accuracyM.toInt()} m · age ${(fix.ageMs / 1000)}s · ${fix.provider} · ${UiLabels.locationQuality(fix.quality)}" +
                                     (if (fix.isMock) " · mock location" else ""),
                                 style = MaterialTheme.typography.bodyMedium,
                             )
@@ -1404,9 +1451,9 @@ private fun FieldScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (k in NearbyKind.entries) {
                 if (k == nearbyKind) {
-                    Button(onClick = { nearbyKind = k }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(k.name) }
+                    Button(onClick = { nearbyKind = k }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(UiLabels.nearbyKind(k)) }
                 } else {
-                    OutlinedButton(onClick = { nearbyKind = k }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(k.name) }
+                    OutlinedButton(onClick = { nearbyKind = k }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(UiLabels.nearbyKind(k)) }
                 }
             }
         }
@@ -1472,7 +1519,7 @@ private fun FieldScreen(
             for (msg in nearbyMessages) {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("${msg.kind.name} · ${msg.state.label()}", style = MaterialTheme.typography.bodyLarge)
+                        Text("${UiLabels.nearbyKind(msg.kind)} · ${msg.state.label()}", style = MaterialTheme.typography.bodyLarge)
                         Text(msg.bodyText, style = MaterialTheme.typography.bodyMedium)
                         Text(
                             "From: ${msg.senderLabel}" + if (msg.latitude != null) " · location included (±${(msg.accuracyM ?: 0f).toInt()} m)" else " · no location included",
@@ -1636,7 +1683,7 @@ private fun ConversationScreen(
                         Text(DeterministicAssistant.NO_MODEL_LABEL, style = MaterialTheme.typography.labelMedium)
                         if (msg.knowledgeRefId != null) {
                             Text("Sources:", style = MaterialTheme.typography.labelMedium)
-                            Text("• ${msg.knowledgeRefId}@${msg.knowledgePackVersion ?: "?"} (${msg.provenanceType?.name ?: "DETERMINISTIC"})", style = MaterialTheme.typography.bodySmall)
+                            Text("• ${msg.knowledgeRefId}@${msg.knowledgePackVersion ?: "?"} (${UiLabels.provenanceType(msg.provenanceType ?: ProvenanceType.DETERMINISTIC)})", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -1789,7 +1836,7 @@ private fun ConversationScreen(
                                 } else bodyText,
                                 provenance = hits.map {
                                     val r = it.record
-                                    "${r.id}@${r.version} (${r.sourceOrg}, ${r.reviewStatus.name})"
+                                    "${r.id}@${r.version} (${r.sourceOrg}, ${UiLabels.reviewStatus(r.reviewStatus)})"
                                 },
                                 isSample = hits.any { it.isSample },
                             )
@@ -1863,65 +1910,66 @@ private fun DisasterStatusScreen(
 
         // Phase 7 pre-disaster readiness: derived per-resource from CapabilitySnapshot + counts (no generic claim).
         Text("Pre-disaster readiness", style = MaterialTheme.typography.titleMedium)
-        val readinessRows = listOf(
-            ReadinessRowView(
-                symbol = if (snapshot.modelInstalled) "✓" else "▲",
-                name = "Local guidance / model",
-                detail = if (snapshot.modelInstalled) "Model installed${snapshot.modelVersion?.let { " v$it" } ?: ""}"
-                    else "Deterministic guidance available; no AI model installed",
-            ),
-            ReadinessRowView(
-                symbol = if (snapshot.knowledgePackPresent && snapshot.knowledgePackValid) "✓" else "✕",
-                name = "Sample knowledge",
-                detail = if (snapshot.knowledgePackPresent) "Installed v${snapshot.knowledgePackVersion ?: "?"} · checksum-verified"
-                    else "No knowledge pack installed",
-            ),
-            ReadinessRowView(
-                symbol = if (snapshot.mapsPresent) "✓" else "✕",
-                name = "Offline maps",
-                detail = if (snapshot.mapsPresent) (snapshot.mapsRegion?.let { "Region: $it" } ?: "Map pack present")
-                    else "No map pack installed — straight-line bearing only, no routes",
-            ),
-            ReadinessRowView(
-                symbol = when (snapshot.gpsCapable) { true -> "✓"; false -> "✕"; null -> "?" },
-                name = "GPS",
-                detail = snapshot.gpsDetail ?: "Not checked",
-            ),
-            ReadinessRowView(
-                symbol = when (snapshot.compassCapable) { true -> "✓"; false -> "✕"; null -> "?" },
-                name = "Compass",
-                detail = snapshot.compassDetail ?: "Not checked",
-            ),
-            ReadinessRowView(
-                symbol = if ((snapshot.storageFreeGb ?: 0.0) >= 2.0) "✓" else if (snapshot.storageFreeGb != null) "▲" else "?",
-                name = "Storage",
-                detail = snapshot.storageFreeGb?.let { "%.1f GB free".format(it) } ?: "Not checked",
-            ),
-            ReadinessRowView(
-                symbol = if (powerSnapshot.profile == PowerLevel.NORMAL) "✓" else "▲",
-                name = "Battery / power",
-                detail = "${powerSnapshot.levelPercent?.let { "$it%" } ?: "level unknown"} · profile ${powerSnapshot.profile.name}" +
-                    (if (powerSnapshot.charging) " · charging" else "") +
-                    (if (powerSnapshot.powerSaveMode) " · saver on" else "") +
-                    " · thermal ${powerSnapshot.thermalStatus.name}",
-            ),
-            ReadinessRowView(
-                symbol = if (preparedCount > 0) "✓" else "?",
-                name = "Preparedness items",
-                detail = if (preparedCount > 0) "$preparedCount item(s) stored on this device" else "None added yet — see Preparedness",
-            ),
-            ReadinessRowView(
-                symbol = if (contactsCount > 0) "✓" else "?",
-                name = "Emergency contacts",
-                detail = if (contactsCount > 0) "$contactsCount contact(s) stored on this device" else "None added yet — see Preparedness",
-            ),
-            ReadinessRowView(
-                symbol = if (snapshot.lastSelfTestAt != null) "✓" else "?",
-                name = "Last self-test",
-                detail = snapshot.lastSelfTestAt?.let { "Run ${formatEpochMs(it)}" } ?: "Never run — run it from Home",
-            ),
+        StatusRow(
+            kind = if (snapshot.modelInstalled) StatusKind.READY else StatusKind.ATTENTION,
+            label = "Local guidance / model",
+            detail = if (snapshot.modelInstalled) "Model installed${snapshot.modelVersion?.let { " v$it" } ?: ""}"
+                else "Deterministic guidance available; no AI model installed",
         )
-        for (row in readinessRows) { row }
+        StatusRow(
+            kind = if (snapshot.knowledgePackPresent && snapshot.knowledgePackValid) StatusKind.READY else StatusKind.NOT_READY,
+            label = "Sample knowledge",
+            detail = if (snapshot.knowledgePackPresent) "Installed v${snapshot.knowledgePackVersion ?: "?"} · checksum-verified"
+                else "No knowledge pack installed",
+        )
+        StatusRow(
+            kind = if (snapshot.mapsPresent) StatusKind.READY else StatusKind.NOT_READY,
+            label = "Offline maps",
+            detail = if (snapshot.mapsPresent) (snapshot.mapsRegion?.let { "Region: $it" } ?: "Map pack present")
+                else "No map pack installed — straight-line bearing only, no routes",
+        )
+        StatusRow(
+            kind = when (snapshot.gpsCapable) { true -> StatusKind.READY; false -> StatusKind.NOT_READY; null -> StatusKind.UNKNOWN },
+            label = "GPS",
+            detail = snapshot.gpsDetail ?: "Not checked",
+        )
+        StatusRow(
+            kind = when (snapshot.compassCapable) { true -> StatusKind.READY; false -> StatusKind.NOT_READY; null -> StatusKind.UNKNOWN },
+            label = "Compass",
+            detail = snapshot.compassDetail ?: "Not checked",
+        )
+        StatusRow(
+            kind = when {
+                snapshot.storageFreeGb == null -> StatusKind.UNKNOWN
+                snapshot.storageFreeGb >= 2.0 -> StatusKind.READY
+                else -> StatusKind.ATTENTION
+            },
+            label = "Storage",
+            detail = snapshot.storageFreeGb?.let { "%.1f GB free".format(it) } ?: "Not checked",
+        )
+        StatusRow(
+            kind = if (powerSnapshot.profile == PowerLevel.NORMAL) StatusKind.READY else StatusKind.ATTENTION,
+            label = "Battery / power",
+            detail = "${powerSnapshot.levelPercent?.let { "$it%" } ?: "level unknown"} · profile ${UiLabels.powerLevel(powerSnapshot.profile)}" +
+                (if (powerSnapshot.charging) " · charging" else "") +
+                (if (powerSnapshot.powerSaveMode) " · saver on" else "") +
+                " · thermal ${UiLabels.thermalStatus(powerSnapshot.thermalStatus)}",
+        )
+        StatusRow(
+            kind = if (preparedCount > 0) StatusKind.READY else StatusKind.UNKNOWN,
+            label = "Preparedness items",
+            detail = if (preparedCount > 0) "$preparedCount item(s) stored on this device" else "None added yet — see Preparedness",
+        )
+        StatusRow(
+            kind = if (contactsCount > 0) StatusKind.READY else StatusKind.UNKNOWN,
+            label = "Emergency contacts",
+            detail = if (contactsCount > 0) "$contactsCount contact(s) stored on this device" else "None added yet — see Preparedness",
+        )
+        StatusRow(
+            kind = if (snapshot.lastSelfTestAt != null) StatusKind.READY else StatusKind.UNKNOWN,
+            label = "Last self-test",
+            detail = snapshot.lastSelfTestAt?.let { "Run ${formatEpochMs(it)}" } ?: "Never run — run it from Home",
+        )
         HorizontalDivider()
         Text(
             "A disaster profile is only ever set manually by you. " +
@@ -2067,14 +2115,14 @@ private fun SettingsScreen(
         run {
             val actions = PowerPolicy.actionsFor(powerSnapshot.profile)
             val shed = PowerPolicy.shedDescriptions(powerSnapshot.profile)
-            ReadinessRowView("●", "Battery level", powerSnapshot.levelPercent?.let { "$it%" } ?: "Unknown on this device")
-            ReadinessRowView("●", "Charging", if (powerSnapshot.charging) "Charging" else "Not charging")
-            ReadinessRowView("●", "Battery saver", if (powerSnapshot.powerSaveMode) "On" else "Off")
-            ReadinessRowView("●", "Thermal status", powerSnapshot.thermalStatus.name)
-            ReadinessRowView(
-                if (powerSnapshot.profile == PowerLevel.NORMAL) "✓" else "▲",
+            StatusRow(StatusKind.INFO, "Battery level", powerSnapshot.levelPercent?.let { "$it%" } ?: "Unknown on this device")
+            StatusRow(StatusKind.INFO, "Charging", if (powerSnapshot.charging) "Charging" else "Not charging")
+            StatusRow(StatusKind.INFO, "Battery saver", if (powerSnapshot.powerSaveMode) "On" else "Off")
+            StatusRow(StatusKind.INFO, "Thermal status", UiLabels.thermalStatus(powerSnapshot.thermalStatus))
+            StatusRow(
+                if (powerSnapshot.profile == PowerLevel.NORMAL) StatusKind.READY else StatusKind.ATTENTION,
                 "Power profile",
-                "${powerSnapshot.profile.name} (conserve <${PowerPolicy.CONSERVE_THRESHOLD_PERCENT}%, " +
+                "${UiLabels.powerLevel(powerSnapshot.profile)} (conserve <${PowerPolicy.CONSERVE_THRESHOLD_PERCENT}%, " +
                     "critical <${PowerPolicy.CRITICAL_THRESHOLD_PERCENT}% — ADR-0008 proposed)",
             )
             Text(
@@ -2090,14 +2138,9 @@ private fun SettingsScreen(
         Text("Storage & resources", style = MaterialTheme.typography.titleMedium)
         Text(report.summary, style = MaterialTheme.typography.bodyLarge)
         for (row in report.rows) {
-            ReadinessRowView(
-                symbol = when (row.status) {
-                    ReadinessStatus.PASS -> "✓"
-                    ReadinessStatus.WARN -> "▲"
-                    ReadinessStatus.FAIL -> "✕"
-                    ReadinessStatus.UNKNOWN -> "?"
-                },
-                name = row.displayName,
+            StatusRow(
+                kind = StatusLabels.fromReadiness(row.status),
+                label = row.displayName,
                 detail = row.detail
             )
         }
@@ -2112,7 +2155,7 @@ private fun SettingsScreen(
                 Text("SAMPLE knowledge pack", style = MaterialTheme.typography.titleMedium)
                 Text(
                     if (samplePack == null) "Not installed yet."
-                    else "State: ${samplePack.state.name} · v${samplePack.version} · ${signatureLabel(samplePack.signatureStatus)} · ${samplePack.failureReason ?: if (samplePack.sha256 != null) "verified by SHA-256" else "bundled seed, no file checksum recorded"}",
+                    else "State: ${UiLabels.packState(samplePack.state)} · v${samplePack.version} · ${signatureLabel(samplePack.signatureStatus)} · ${samplePack.failureReason ?: if (samplePack.sha256 != null) "verified by SHA-256" else "bundled seed, no file checksum recorded"}",
                     style = MaterialTheme.typography.bodyLarge)
                 packStatus?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 Button(onClick = { packStatus = "Verifying bundled sample pack…"; onVerifySamplePack() },
