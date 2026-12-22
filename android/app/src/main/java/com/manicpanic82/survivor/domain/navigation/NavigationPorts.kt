@@ -85,7 +85,7 @@ class BearingOnlyRoutingEngine(
             when (val state = (mapDataProvider.regionState(request.region) as? AppResult.Success)?.data) {
                 is MapCoverageState.Corrupt -> return AppResult.Failure(DomainError.CorruptResource)
                 is MapCoverageState.Installed -> warnings +=
-                    "Map pack ${state.region.value} v${state.version} present, but no routing provider is selected yet (spike S2 deferred) — bearing only."
+                    "Map pack ${state.region.value} v${state.version} present, but offline routing isn't available in this version — bearing only."
                 is MapCoverageState.NotInstalled -> warnings +=
                     "No map pack installed for ${state.region.value} — bearing only, no route."
                 null -> warnings += "Map coverage unknown — bearing only, no route."

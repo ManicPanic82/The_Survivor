@@ -74,6 +74,15 @@ class UiLabelsTest {
     }
 
     @Test
+    fun `nearby short labels fit a narrow button and stay distinct`() {
+        assertEquals("Help", UiLabels.nearbyKindShort(NearbyKind.HELP_REQUEST))
+        for (value in NearbyKind.entries) assertHumanised(value.name, UiLabels.nearbyKindShort(value))
+        val short = NearbyKind.entries.map { UiLabels.nearbyKindShort(it) }
+        assertEquals(NearbyKind.entries.size, short.toSet().size)
+        assertTrue("short labels must stay short: $short", short.all { it.length <= 8 })
+    }
+
+    @Test
     fun `power profile and thermal status are humanised`() {
         assertEquals("Conserve", UiLabels.powerLevel(PowerLevel.CONSERVE))
         assertEquals("Moderate", UiLabels.thermalStatus(ThermalStatus.MODERATE))
