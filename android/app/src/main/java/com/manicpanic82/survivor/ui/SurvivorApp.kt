@@ -1127,21 +1127,22 @@ private fun EmergencyScreen(
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Emergency", style = MaterialTheme.typography.titleLarge)
-        Text(
-            "Call 999 / 112 first if anyone is in immediate danger. Guidance below is SAMPLE until reviewed.",
-            style = MaterialTheme.typography.bodyLarge
-        )
-
         // Separate scroll state for each state (category list / assessment question
         // / category detail): key() replaces the scroll state whenever the state
         // changes, so entering a category always starts at the top and never
         // inherits the list offset (the intro and call banner used to clip away).
+        // The header and intro scroll with the content so the category list gets
+        // the full viewport and all three tiles fit without scrolling.
         key(category, stepIndex) {
             Column(
                 modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                Text("Emergency", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Call 999 / 112 first if anyone is in immediate danger. Guidance below is SAMPLE until reviewed.",
+                    style = MaterialTheme.typography.bodyLarge
+                )
                 if (category != null) {
                     OutlinedButton(
                         onClick = { clearToCategories() },

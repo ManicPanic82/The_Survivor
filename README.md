@@ -8,11 +8,11 @@ An offline-first Resident Emergency Intelligence system for Android.
 
 ## Status
 
-A native-Android rebuild (committed through Stage 5 at `3768593`; Stage 6 hardening is in the working tree, uncommitted). Nothing here is a shipped or validated emergency, medical, navigation or communications service, and nothing should be relied on in a real emergency. Features are built incrementally against the offline-first contract in [ROADMAP.md §4](ROADMAP.md#4-non-negotiable-offline-first-contract); release gates still require physical-device validation, expert content review and licences (see [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) and [docs/SPIKES.md](docs/SPIKES.md)).
+A native-Android rebuild, merged on `main` through M0-M13 (PRs #1-#23). It is a **validated pre-release**: exercised on an Android 13 emulator (BlueStacks SM-G998B profile) and in part on a Nokia CPH2307 (Android 15), with a signed release APK. Nothing here is a shipped emergency, medical, navigation or communications service, and nothing should be relied on in a real emergency. Features are built against the offline-first contract in [ROADMAP.md §4](ROADMAP.md#4-non-negotiable-offline-first-contract); release gates still need the physical-device matrix, expert content review and licences (see [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) and [docs/SPIKES.md](docs/SPIKES.md)).
 
-> **Disclaimer — read before relying on anything in this repository:** shipped guidance is **SAMPLE content: project-authored, unreviewed by qualified experts, and not approved medical/first-aid advice**. This build has **not been validated on any physical device or emulator** (JVM unit tests, lint and builds only; the instrumented migration test is compile-verified, not run). It is **not for real emergency reliance**. The Survivor does not replace emergency services (999/112), clinicians, trained rescuers or professional navigation judgement, and does not guarantee connectivity, location accuracy or message delivery.
+> **Disclaimer - read before relying on anything in this repository:** shipped guidance is **SAMPLE content: project-authored, unreviewed by qualified experts, and not approved medical/first-aid advice**. Validation so far is on an Android 13 emulator plus partial physical-device passes; the full physical-device matrix (camera, microphone, Bluetooth, thermal, GPS, reboot) is **not complete**. It is **not for real emergency reliance**. The Survivor does not replace emergency services (999/112), clinicians, trained rescuers or professional navigation judgement, and does not guarantee connectivity, location accuracy or message delivery.
 
-### What exists now (Stage 6 tree)
+### What exists now (current `main`, v0.1.0 pre-release)
 
 - App shell (Home/Emergency/Field/Conversation/Disaster/Preparedness/Settings) with persistent Emergency call bar (ACTION_DIAL, never places calls).
 - Room persistence (schema v4) + DataStore settings: situations, tasks, conversations, waypoints, contacts, preparedness; explicit migrations (1→2 nearby queue, 2→3 situation progress, 3→4 pack signature status), no destructive fallback.
@@ -22,7 +22,7 @@ A native-Android rebuild (committed through Stage 5 at `3768593`; Stage 6 harden
 - CameraX local photo capture (stored on-device, never uploaded); platform speech adapters with honest availability (local speech engine deferred, spike S3).
 - Nearby message protocol with a **durable** on-device queue (Room) - prototype only: no radio transport, nothing is sent anywhere (spike S4).
 - Pack signing (D6b): ECDSA P-256 manifest signatures verified at install (VERIFIED / rejected INVALID / UNVERIFIED when unsigned); private key is kept outside the repository ([docs/PACK_SIGNING.md](docs/PACK_SIGNING.md)).
-- Offline backup export/import (JSON file in `filesDir/exports`, share via OS, SAF import with fresh ids), startup database integrity check, minified unsigned release build configuration.
+- Offline backup export/import (JSON file in `filesDir/exports`, share via OS, SAF import with fresh ids), startup database integrity check, minified **signed** release build (project release keystore outside the repo; cert SHA-256 `bac2040e8d873dddcfe4c86adb4d2b4506b1fcaad6819d2be62a5a8f52028dc0`).
 
 ## Build
 
@@ -45,6 +45,9 @@ cd android
 | [docs/TEST_STRATEGY.md](docs/TEST_STRATEGY.md) | Offline test matrix, suites, physical-device gate |
 | [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) | Phase/milestone tracker, decision log (D1-D12, Q0) |
 | [docs/PACK_SIGNING.md](docs/PACK_SIGNING.md) | Pack-signing key generation, custody, signing and rotation (D6b) |
+| [docs/SUPPORT_AND_PACK_POLICY.md](docs/SUPPORT_AND_PACK_POLICY.md) | Support guidance, pack update policy, supported devices/capabilities |
+| [docs/RELEASE_NOTES_v0.1.0.md](docs/RELEASE_NOTES_v0.1.0.md) | v0.1.0 pre-release notes and verification evidence |
+| [docs/EXPERT_REVIEW_PACKAGE.md](docs/EXPERT_REVIEW_PACKAGE.md) | Reviewer package for the SAMPLE procedures, questions and lessons |
 | [docs/ADR/](docs/ADR/) | Architecture decision records |
 | [docs/scenarios/lost-person.md](docs/scenarios/lost-person.md) | First vertical-slice acceptance script |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Branch/PR flow, definition of done |
@@ -52,9 +55,9 @@ cd android
 
 ## Licence
 
-Undecided (decision D10). **All rights reserved** until a licence is chosen and recorded. Do not assume reuse or redistribution rights.
+Proprietary - **all rights reserved** (decision D10, adopted 2026-12-17). No licence is granted and do not assume reuse or redistribution rights.
 
-## Provisional Phase-0 defaults (pending owner confirmation, 2026-12-13)
+## Adopted defaults (owner delegated, 2026-12-17)
 
 - Emergency numbers: UK-first — 999 primary, 112 secondary.
 - `applicationId`: `com.manicpanic82.survivor`.
