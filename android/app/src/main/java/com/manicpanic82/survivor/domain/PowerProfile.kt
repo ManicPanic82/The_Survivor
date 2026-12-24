@@ -73,10 +73,10 @@ object PowerPolicy {
     fun shedDescriptions(profile: PowerLevel): List<String> {
         val a = actionsFor(profile)
         val out = mutableListOf<String>()
-        if (a.deferSync) out += "sync deferred"
-        if (a.deferPacks) out += "downloads deferred"
-        if (a.shedModelEnhancement) out += "model enhancement off"
-        if (a.reduceMapRefresh) out += "map refresh reduced"
+        if (a.deferSync) out += "sync paused"
+        if (a.deferPacks) out += "downloads paused"
+        if (a.shedModelEnhancement) out += "AI extras paused"
+        if (a.reduceMapRefresh) out += "map updates limited"
         return out
     }
 
