@@ -54,4 +54,16 @@ Device notes: the OPlus memory guard can kill the app when switching apps
 (environment, not an app crash); auto-rotate recreates the Activity (state now
 preserved). Airplane mode and Battery Saver were restored after the run.
 
-Remaining to complete the script: the reboot pass, with the owner's PIN.
+Remaining to complete the script: the physical reboot pass on CPH2307, with the owner's lock-screen PIN (the emulator reboot pass is recorded below).
+
+## Emulator reboot pass (2026-12-24)
+
+Device: BlueStacks instance Tiramisu64 - SM-G998B profile, Android 13 (API 33), 1920x1080 @ 320dpi, font scale 1.0, debug APK built from `main` at `faab973`.
+
+| Step | Action | Result |
+|---|---|---|
+| 1 | Emergency -> Lost outdoors, answer Q1 ("Yes") -> question advances | **PASS** - `q2-before-reboot.xml` shows "Question 2 of 4" / "Is anyone injured besides being lost?" with the ACTIVE situation persisted |
+| 2 | Full device reboot (`adb reboot`; BlueStacks restarted after the adb bridge went offline) | **PASS** - `sys.boot_completed=1` after cold boot |
+| 3 | Cold relaunch the app, open Emergency -> Lost outdoors | **PASS** - `restored-after-reboot.xml` / `restored-after-reboot.png`: resumes at **Question 2 of 4** with the persisted ACTIVE situation (Room `situations.progress`) |
+
+This closes lost-person acceptance step 8 at the **emulator** level. The physical CPH2307 reboot pass (lock-screen PIN is an owner step) is still outstanding, so the row stays honestly marked NOT RUN for physical hardware.
