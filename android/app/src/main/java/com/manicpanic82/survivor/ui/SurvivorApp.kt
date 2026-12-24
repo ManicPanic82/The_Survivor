@@ -774,7 +774,6 @@ private fun HomeScreen(
 
         // Phase 7 power banner: copy is derived only from PowerPolicy actions, never over-claimed.
         if (powerSnapshot.profile != PowerLevel.NORMAL) {
-            val actions = PowerPolicy.actionsFor(powerSnapshot.profile)
             val shed = PowerPolicy.shedDescriptions(powerSnapshot.profile)
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -786,9 +785,7 @@ private fun HomeScreen(
                     )
                     if (shed.isNotEmpty()) {
                         Text(
-                            shed.joinToString(", ").replaceFirstChar { it.titlecase() } +
-                                " (sync deferred: ${actions.deferSync}, downloads deferred: ${actions.deferPacks}, " +
-                                "model enhancement off: ${actions.shedModelEnhancement}).",
+                            shed.joinToString(", ").replaceFirstChar { it.titlecase() } + ".",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
@@ -1981,6 +1978,7 @@ private fun ConversationScreen(
             ?: SpeechAvailability.Unavailable("Voice input unavailable on this device")
     }
     var readAloud by remember { mutableStateOf(false) }
+    var ttsStatus by remember { mutableStateOf<String?>(null) }
     var voiceStatus by remember { mutableStateOf<String?>(null) }
     var listening by remember { mutableStateOf(false) }
     var showMicRationale by remember { mutableStateOf(false) }
@@ -1991,9 +1989,16 @@ private fun ConversationScreen(
     LaunchedEffect(lastAssistantBody, readAloud) {
         val body = lastAssistantBody
         if (readAloud && !body.isNullOrBlank()) {
-            container?.speechSynthesis?.speak(body)
+            val synthesis = container?.speechSynthesis
+            val result = synthesis?.speak(body)
+            ttsStatus = if (synthesis == null || result is AppResult.Failure) {
+                "Text-to-speech is not available on this device — the reply is shown above as text."
+            } else {
+                null
+            }
         } else if (!readAloud) {
             container?.speechSynthesis?.stop()
+            ttsStatus = null
         }
     }
     fun startListening() {
@@ -2144,6 +2149,7 @@ private fun ConversationScreen(
             }
             Switch(checked = readAloud, onCheckedChange = { readAloud = it })
         }
+        ttsStatus?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
 
         // Photo attachment (Phase 10): local capture only, never uploaded.
         OutlinedButton(

@@ -47,7 +47,10 @@ not yet distributed. Not for public distribution or real emergency reliance.
 - Emulator/BlueStacks smoke passes: airplane mode, no model, no GPS provider,
   backup export, process death/force stop, low battery, 2x font scale, 360dp
   width. CPH2307 (Android 15): first vertical-slice passes, process-death
-  resume, low battery, close.
+  resume, low battery, close; and the physical matrix pass 2026-12-24 (real
+  GPS/compass/Bluetooth probe, camera, microphone, TTS, airplane-mode
+  call-strip/Emergency/Conversation/Field/Settings/Disaster, passive thermal,
+  200% font scale) - see `docs/scenarios/physical-matrix-cph2307-2026-12-24.md`.
 - **UI finish gate: PASS** (round 3, 2026-12-24) across the six main screens
   (Home, Emergency, Procedure, Field, Nearby, Settings) at 1x and 360dp@200%.
 - Lost-person acceptance script: see `docs/scenarios/lost-person-run-2026-12-13.md`
@@ -63,8 +66,10 @@ not yet distributed. Not for public distribution or real emergency reliance.
 - Nearby messaging is a queued prototype; nothing is transmitted.
 - Weather is a cached-only snapshot; there is no live weather provider.
 - Crash reporting is deliberately absent in v0.1.0 (D12).
-- Physical-device matrix is partial (real camera/mic/Bluetooth/thermal/GPS, and
-  the lost-person reboot pass).
+- Physical-device matrix gaps: the lost-person reboot pass on hardware needs the
+  owner's lock-screen PIN, and a controlled <20% battery / sustained thermal
+  stress run has not been performed (PowerPolicy thresholds are unit-tested;
+  saver banner and passive thermal were observed on CPH2307).
 - Distribution channel (Google Play AAB vs sideload APK) is undecided; the
   release keystore and pack-signing private key are owner-held outside the repo
   and must be backed up.
