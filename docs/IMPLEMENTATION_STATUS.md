@@ -66,9 +66,9 @@ Copied from plan §11 (2026-12-12). **Provisional defaults dated 2026-12-13, pen
 | Q0 | Confirm sibling `Survival/…yaml` is a different project, do not merge | Open — confirm before any data seeding |
 | — | Distribution: Google Play AAB vs sideload APK (or both) | ⚠ **Undecided (2026-12-13)** — blocks signing/targetSdk finalisation |
 | — | Pack signing-key custody/rotation (D6b, ADR-0004) | ✅ **Delegated + implemented (2026-12-20): project-controlled ECDSA P-256 key; private key outside the repo, public key embedded; rotation/custody in [PACK_SIGNING.md](PACK_SIGNING.md)** |
-| — | Sync conflict policy + payload classification (ADR-0006) | **OPEN** |
-| — | Backup/export policy for situation + location (ADR-0009) | **OPEN** |
-| — | `PowerProfile` thresholds (ADR-0008) | ⚠ **Proposed (2026-12-13, stage 4): CONSERVE <30% or saver; CRITICAL <20% or saver+thermal≥MODERATE** — implemented in pure `PowerPolicy`; device-budget confirmation (D9) still OPEN |
+| - | Sync conflict policy + payload classification (ADR-0006) | **Adopted for v0.1.0 (2026-12-17): no sync** - local Room database is sole authority; `SyncQueuePort` frozen/unwired; payload allow-list empty (anything syncable later is opt-in, content-free, excluded classes per PRIVACY_AND_DATA) |
+| - | Backup/export policy for situation + location (ADR-0009) | **Adopted for v0.1.0 (2026-12-17)**: user-initiated JSON v1 to app-private `filesDir/exports`, OS share sheet only, unencrypted (UI warns sensitive), location snapshots/packs/photos excluded, id-remapping import; no crash reporting (D12) |
+| - | `PowerProfile` thresholds (ADR-0008) | **Adopted for v0.1.0 (2026-12-17)**: CONSERVE <30% or saver; CRITICAL <20% or saver+thermal>=MODERATE; implemented in pure `PowerPolicy`; D9 concrete device budgets still open (external) |
 | — | Seed-pack authorship/reviewer workflow + revalidation after reviewDate | Open — **SAMPLE watermark until expert review** |
 
 Single-active-situation enforcement is adopted (max-one-ACTIVE in repository transaction; plan §4). Device environment and version pins are recorded in [ADR-0001](ADR/0001-bootstrap-versions.md).
@@ -117,3 +117,5 @@ Expert medical review of SAMPLE content, map/model licences and pack-signing key
 - **Device evidence**: BlueStacks SM-G998B Android 13 (API 33) - smoke journeys, airplane mode, no-model, no-GPS, process death/force stop, low battery, backup export, 2x font scale, 360dp, instrumented migrations v1->v2, v2->v3, v3->v4; Nokia CPH2307 (Android 15) - vertical slice, process-death resume, low battery, close.
 - **Phase 13 deliverables**: release notes ([RELEASE_NOTES_v0.1.0.md](RELEASE_NOTES_v0.1.0.md)); support guidance, pack update policy and supported devices/capabilities ([SUPPORT_AND_PACK_POLICY.md](SUPPORT_AND_PACK_POLICY.md)); crash reporting deliberately not adopted in v0.1.0 (D12).
 - **Still external/owner**: expert review of SAMPLE procedures ([EXPERT_REVIEW_PACKAGE.md](EXPERT_REVIEW_PACKAGE.md)); map/model licences and D9 hardware budgets for spikes S1-S5 ([SPIKES.md](SPIKES.md)); physical-device matrix (camera/mic/BT/thermal/GPS); lost-person reboot pass (owner lock-screen PIN); owner backup of the release keystore and pack-signing private key (both outside the repo).
+- **Emulator reboot pass (2026-12-24)**: ACTIVE lost-person situation persisted to Question 2 of 4, full device reboot, cold relaunch, opening Lost outdoors resumed at Question 2 of 4 (evidence in emulator round4 capture set; not committed). Physical CPH2307 reboot pass still needs the owner's lock-screen PIN.
+- **Emergency list at 360dp (2026-12-24)**: header/intro scroll with content; at 720x1600@320dpi (360x800dp) all three category tiles (incl. Power cut) are fully inside the viewport on entry.
