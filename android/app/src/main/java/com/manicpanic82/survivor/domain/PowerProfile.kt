@@ -52,8 +52,7 @@ object PowerPolicy {
         updatedAt: Long = 0L,
     ): PowerSnapshot {
         val level = levelPercent?.coerceIn(0, 100)
-        val thermalHot = thermalStatus == ThermalStatus.MODERATE || thermalStatus == ThermalStatus.SEVERE ||
-            thermalStatus == ThermalStatus.CRITICAL || thermalStatus == ThermalStatus.EMERGENCY
+        val thermalHot = isThermalHot(thermalStatus)
         val profile = when {
             (level != null && level < CRITICAL_THRESHOLD_PERCENT) || (powerSaveMode && thermalHot) -> PowerLevel.CRITICAL
             powerSaveMode || (level != null && level < CONSERVE_THRESHOLD_PERCENT) -> PowerLevel.CONSERVE
@@ -61,6 +60,11 @@ object PowerPolicy {
         }
         return PowerSnapshot(level, charging, powerSaveMode, thermalStatus, profile, updatedAt)
     }
+
+    /** Thermal classes that make saver mode CRITICAL (MODERATE and above). */
+    fun isThermalHot(thermalStatus: ThermalStatus): Boolean =
+        thermalStatus == ThermalStatus.MODERATE || thermalStatus == ThermalStatus.SEVERE ||
+            thermalStatus == ThermalStatus.CRITICAL || thermalStatus == ThermalStatus.EMERGENCY
 
     fun actionsFor(profile: PowerLevel): PowerActions = when (profile) {
         PowerLevel.NORMAL -> PowerActions()

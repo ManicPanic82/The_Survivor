@@ -53,6 +53,10 @@ not yet distributed. Not for public distribution or real emergency reliance.
   200% font scale) - see `docs/scenarios/physical-matrix-cph2307-2026-12-24.md`.
 - **UI finish gate: PASS** (round 3, 2026-12-24) across the six main screens
   (Home, Emergency, Procedure, Field, Nearby, Settings) at 1x and 360dp@200%.
+- Power profile: saver and thermal-status changes now refresh the Home banner
+  live; the banner headline names the real trigger (low battery, battery saver,
+  or hot phone + saver) - verified on emulator 2027-01-01
+  (`docs/scenarios/power-profile-emulator-2027-01-01.md`).
 - Lost-person acceptance script: see `docs/scenarios/lost-person-run-2026-12-13.md`
   - the physical reboot pass still needs the owner's lock-screen PIN.
 

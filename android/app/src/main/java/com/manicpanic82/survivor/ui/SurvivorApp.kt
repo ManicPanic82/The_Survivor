@@ -778,9 +778,7 @@ private fun HomeScreen(
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        "Low battery — ${UiLabels.powerLevel(powerSnapshot.profile)}: " +
-                            "${powerSnapshot.levelPercent?.let { "$it%" } ?: "level unknown"}" +
-                            if (powerSnapshot.powerSaveMode) " · battery saver on" else "",
+                        UiLabels.powerBannerTitle(powerSnapshot),
                         style = MaterialTheme.typography.bodyLarge,
                     )
                     if (shed.isNotEmpty()) {

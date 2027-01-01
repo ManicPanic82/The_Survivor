@@ -19,7 +19,7 @@ records what each artifact showed.
 
 | Area | Action | Result |
 |---|---|---|
-| Low battery | Open Home with battery saver ON at 41-46% (USB charging) | **PASS** - banner "Low battery - Conserve: 41% - battery saver on" and plain sentence "Sync paused, downloads paused, AI extras paused, map updates limited." No debug booleans shown (copy fix in this pass). Calling and current situation stay available |
+| Low battery | Open Home with battery saver ON at 41-46% (USB charging) | **PASS** - banner "Low battery - Conserve: 41% - battery saver on" and plain sentence "Sync paused, downloads paused, AI extras paused, map updates limited." No debug booleans shown (copy fix in this pass). Calling and current situation stay available. Follow-up 2027-01-01: cause-aware headline now says "Battery saver is on - Conserve: 41%" when battery is not below 30%; live refresh verified in [power-profile-emulator-2027-01-01.md](power-profile-emulator-2027-01-01.md) |
 | GPS / location | Field -> Use my location -> rationale -> system permission "While using the app" | **PASS** - "Fix: +/-26 m - age 136s - network - Degraded accuracy"; accuracy, age and source shown, no invented position |
 | Compass | Field with physical sensor | **PASS** - "358 deg North - Heading from device sensor - accuracy: High accuracy" (later 359 deg) |
 | Bluetooth probe | Field nearby probe with `bluetooth_on=0` | **PASS** - "Bluetooth is turned off on this phone. Survivor does not turn it on or scan for devices." Bluetooth was not toggled |

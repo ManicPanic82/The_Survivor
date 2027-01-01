@@ -16,9 +16,10 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Platform power (Phase 7, ADR-0008 proposed thresholds in [PowerPolicy]).
- * Refreshes on ACTION_BATTERY_CHANGED and on construction/collect-start via [refreshNow] poll.
- * Thermal status uses PowerManager.currentThermalStatus (API 29+ capability, wrapped try/catch -> UNKNOWN):
- * there is no background polling loop.
+ * Refreshes on ACTION_BATTERY_CHANGED, ACTION_POWER_SAVE_MODE_CHANGED, thermal-status
+ * callbacks and on construction via [refreshNow] poll. Thermal status uses
+ * PowerManager.currentThermalStatus + addThermalStatusListener (API 29+ capability,
+ * wrapped try/catch -> UNKNOWN): there is no background polling loop.
  */
 class PowerProfileImpl(context: Context) : PowerProfile {
     private val appContext = context.applicationContext
@@ -31,7 +32,17 @@ class PowerProfileImpl(context: Context) : PowerProfile {
 
     init {
         runCatching {
-            appContext.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            appContext.registerReceiver(
+                receiver,
+                IntentFilter().apply {
+                    addAction(Intent.ACTION_BATTERY_CHANGED)
+                    addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+                },
+            )
+        }
+        runCatching {
+            val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.addThermalStatusListener { refreshNow() }
         }
         refreshNow()
     }
