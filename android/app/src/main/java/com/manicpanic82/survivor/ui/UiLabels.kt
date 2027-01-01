@@ -2,6 +2,8 @@ package com.manicpanic82.survivor.ui
 
 import com.manicpanic82.survivor.domain.LocationQuality
 import com.manicpanic82.survivor.domain.PowerLevel
+import com.manicpanic82.survivor.domain.PowerPolicy
+import com.manicpanic82.survivor.domain.PowerSnapshot
 import com.manicpanic82.survivor.domain.ProvenanceType
 import com.manicpanic82.survivor.domain.ReadinessStatus
 import com.manicpanic82.survivor.domain.ReviewStatus
@@ -80,6 +82,25 @@ internal object UiLabels {
         PowerLevel.NORMAL -> "Normal"
         PowerLevel.CONSERVE -> "Conserve"
         PowerLevel.CRITICAL -> "Critical"
+    }
+
+    /**
+     * Headline for the Home power banner, named after the actual trigger so a
+     * thermal+saver CRITICAL state at high battery never reads "Low battery".
+     */
+    fun powerBannerTitle(snapshot: PowerSnapshot): String {
+        val level = snapshot.levelPercent?.let { "$it%" } ?: "level unknown"
+        val profile = powerLevel(snapshot.profile)
+        val lowBattery = snapshot.levelPercent != null &&
+            snapshot.levelPercent < PowerPolicy.CONSERVE_THRESHOLD_PERCENT
+        return when {
+            lowBattery -> "Low battery — $profile: $level" +
+                if (snapshot.powerSaveMode) " · battery saver on" else ""
+            snapshot.powerSaveMode && PowerPolicy.isThermalHot(snapshot.thermalStatus) ->
+                "Phone is hot — $profile: $level · battery saver on"
+            snapshot.powerSaveMode -> "Battery saver is on — $profile: $level"
+            else -> "Power saving — $profile: $level"
+        }
     }
 
     fun thermalStatus(value: ThermalStatus): String = when (value) {

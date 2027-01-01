@@ -62,6 +62,15 @@ class PowerPolicyTest {
         assertEquals(ThermalStatus.UNKNOWN, PowerPolicy.thermalStatusFromPlatformConstant(-1))
     }
 
+    @Test fun `moderate and above count as hot`() {
+        assertFalse(PowerPolicy.isThermalHot(ThermalStatus.UNKNOWN))
+        assertFalse(PowerPolicy.isThermalHot(ThermalStatus.NONE))
+        assertFalse(PowerPolicy.isThermalHot(ThermalStatus.LIGHT))
+        for (hot in listOf(ThermalStatus.MODERATE, ThermalStatus.SEVERE, ThermalStatus.CRITICAL, ThermalStatus.EMERGENCY)) {
+            assertTrue(PowerPolicy.isThermalHot(hot))
+        }
+    }
+
     @Test fun `snapshot clamps level and records inputs`() {
         val s = PowerPolicy.evaluate(150, charging = true, thermalStatus = ThermalStatus.LIGHT, updatedAt = 7L)
         assertEquals(100, s.levelPercent)

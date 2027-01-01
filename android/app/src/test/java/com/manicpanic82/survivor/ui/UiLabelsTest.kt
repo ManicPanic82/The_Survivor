@@ -2,6 +2,7 @@ package com.manicpanic82.survivor.ui
 
 import com.manicpanic82.survivor.domain.LocationQuality
 import com.manicpanic82.survivor.domain.PowerLevel
+import com.manicpanic82.survivor.domain.PowerPolicy
 import com.manicpanic82.survivor.domain.ProvenanceType
 import com.manicpanic82.survivor.domain.ReadinessStatus
 import com.manicpanic82.survivor.domain.ReviewStatus
@@ -45,6 +46,36 @@ class UiLabelsTest {
     fun `task states are humanised`() {
         assertEquals("In progress", UiLabels.taskState(TaskState.IN_PROGRESS))
         for (value in TaskState.entries) assertHumanised(value.name, UiLabels.taskState(value))
+    }
+
+    @Test
+    fun `power banner title names the actual trigger`() {
+        assertEquals(
+            "Battery saver is on — Conserve: 41%",
+            UiLabels.powerBannerTitle(PowerPolicy.evaluate(41, powerSaveMode = true)),
+        )
+        assertEquals(
+            "Low battery — Critical: 15%",
+            UiLabels.powerBannerTitle(PowerPolicy.evaluate(15)),
+        )
+        assertEquals(
+            "Low battery — Conserve: 25% · battery saver on",
+            UiLabels.powerBannerTitle(PowerPolicy.evaluate(25, powerSaveMode = true)),
+        )
+        assertEquals(
+            "Battery saver is on — Conserve: 100%",
+            UiLabels.powerBannerTitle(PowerPolicy.evaluate(100, powerSaveMode = true)),
+        )
+        assertEquals(
+            "Phone is hot — Critical: 100% · battery saver on",
+            UiLabels.powerBannerTitle(
+                PowerPolicy.evaluate(100, powerSaveMode = true, thermalStatus = ThermalStatus.MODERATE),
+            ),
+        )
+        assertEquals(
+            "Battery saver is on — Conserve: level unknown",
+            UiLabels.powerBannerTitle(PowerPolicy.evaluate(null, powerSaveMode = true)),
+        )
     }
 
     @Test
